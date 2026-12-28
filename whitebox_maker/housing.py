@@ -328,6 +328,17 @@ def _join_alike(pieces: list[list]) -> None:
             number += 1
 
 
+def _was_edited(outline: Path, housing: Housing) -> bool:
+    """Whether there is an outline that is not ``housing``, either way round."""
+    if not outline.is_file():
+        return False
+    try:
+        found = from_json(outline.read_text(encoding="utf-8-sig"))
+    except (HousingError, UnicodeDecodeError):  # half edited, perhaps
+        return True
+    return found not in (housing, housing.reversed())
+
+
 def main(arguments: list[str] | None = None) -> int:
     """Read a STEP file, or check a JSON one, and write the outline and a picture of it.
 
@@ -374,6 +385,13 @@ def main(arguments: list[str] | None = None) -> int:
         housing = housing.reversed()
 
     print("\n".join(notes))
+    if not is_json and not options.output and _was_edited(output, housing):
+        print(
+            f"{output} is there already, and was changed since it was read from the STEP file. It is "
+            "left as it is: remove it first, or give another name with --output.",
+            file=sys.stderr,
+        )
+        return 1
     if not is_json or options.reversed or options.output:
         output.write_text(housing.to_json(), encoding="utf-8")
         print(f"Outline written to {output}")

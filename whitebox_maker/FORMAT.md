@@ -1,4 +1,4 @@
-# Black box surrogate file, version 1
+# Black box surrogate file, versions 1 and 2
 
 A JSON file describing a lens of unknown prescription by what it does to rays. Written and read
 by `surrogate_file.py`; made by `whitebox-maker fit` (`fit_blackbox.py`) from rays sampled in Zemax.
@@ -75,7 +75,8 @@ file: the box's glass and coatings are not known.
 
 | Field | Meaning |
 |---|---|
-| `format`, `version` | `blackbox-ray-transfer`, `1` |
+| `format`, `version` | `blackbox-ray-transfer`; `1`, or `2` with separate bands |
+| `interpolation.bands` | Version 2 only: see "Separate bands" |
 | `name` | The lens |
 | `provenance` | `vendor-bbl-derived` for a surrogate of a vendor's black box |
 | `source` | Archive sampled, OpticStudio version, sampled domain (degrees, mm); where measured, `transfer_order` (the polynomial order chosen by `fit_blackbox.choose_order`, the target and the worst path error of each order tried), `interpolation_leave_one_out` and `zemax_reference_rays` (worst errors) |

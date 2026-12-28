@@ -8,16 +8,27 @@ dist/
 .DS_Store
 
 # Makers' files, and rays sampled from them, are never committed
-*.zar
-*.ZAR
-*.zmx
-*.ZMX
-*.zbb
-*.ZBB
-*.zda
-*.ZDA
-*.step
-*.STEP
-*.stp
-*.STP
+*.[zZ][aA][rR]
+*.[zZ][mM][xX]
+*.[zZ][oO][sS]
+*.[zZ][bB][bB]
+*.[zZ][dD][aA]
+*.[sS][tT][eE][pP]
+*.[sS][tT][pP]
+*.npz
+probe.json
+plan.json
+info*.json
+
+# What the commands of the README write into this folder
+/*.json
+/*.toml
+!/pyproject.toml
+/*.png
+/*.raycrafter-whitebox
+/*/done.json
+/*/facts.toml
+/*/fit.json
+/*/housing.json
+/*/housing.png
 /work/

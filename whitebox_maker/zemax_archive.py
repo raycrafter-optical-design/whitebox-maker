@@ -11,8 +11,8 @@ that was unpacked beside the lens file instead) and record a fingerprint of the 
 trace, then load the lens file.
 
 Which box was traced can be recorded, not proved to be the archive's: that would need unpacking
-the archive over the box already installed. A box of the same name from another archive would be
-traced silently; ``info.json`` keeps each box's SHA-256 so that runs can be compared.
+the archive over the box already installed. Where one of the same name was there before, the user
+is told (``already_there``); ``info.json`` keeps each box's SHA-256 so that runs can be compared.
 
 The maker's own files are never changed: they are copied or unpacked to a temporary folder (Zemax
 writes beside the file it loads). Nothing here reads or alters the contents of a black box.
@@ -124,6 +124,12 @@ def black_box_folder(zos: Any) -> Path:
     return Path(str(zos.Application.ZemaxDataDir)) / "BlackBoxes"
 
 
+def installed_boxes(zos: Any) -> set[str]:
+    """The names, in small letters, of the black boxes that Zemax has now."""
+    folder = black_box_folder(zos)
+    return {path.name.lower() for path in folder.iterdir()} if folder.is_dir() else set()
+
+
 def black_boxes_for_zemax(
     restored: Path, boxes: Path, files_in_archive: list[str]
 ) -> dict[str, list[Any]]:
@@ -175,7 +181,10 @@ def black_boxes_for_zemax(
             continue
         installed = boxes / Path(name).name
         if not installed.exists():
-            raise RuntimeError(f"the archive lists {name}, but it is not in {boxes}")
+            raise RuntimeError(
+                f"the archive lists {name}, but Zemax did not put it in {boxes}. Unpack the archive "
+                "in OpticStudio (File > Load Archive), then run this again."
+            )
         in_zemax.append(
             {
                 "name": installed.name,
@@ -203,7 +212,7 @@ def lens_file_in(restored: Path, name: str | None = None) -> Path:
     """
     files = [path for path in restored.rglob("*") if path.suffix.lower() in LENS_FILE_SUFFIXES]
     if name is not None:
-        files = [path for path in files if path.name == name]
+        files = [path for path in files if path.name.lower() == name.lower()]
     if len(files) != 1:
         found = sorted(path.name for path in restored.rglob("*"))
         wanted = name or "one lens file (name it with --lens-file)"
@@ -266,6 +275,7 @@ def stage_maker_lens_file(
         if is_archive(maker_file):
             restored = folder / "restored"
             restored.mkdir()
+            before = installed_boxes(zos)
             record = {"zar": maker_file.name, "zar_sha256": sha256_of(maker_file)}
             record.update(restore_archive(oss, maker_file, restored))
             listed = record["files_in_archive"]
@@ -278,7 +288,12 @@ def stage_maker_lens_file(
             listed = [box.name]
             wanted = maker_file.name
         record["black_boxes"] = black_boxes_for_zemax(box_source, black_box_folder(zos), listed)
-        return lens_file_in(restored, wanted), record
+        if is_archive(maker_file):  # a loose box has been compared with the one that was there
+            boxes = [box["name"] for box in record["black_boxes"]["in_zemax"]]
+            record["black_boxes"]["already_there"] = [n for n in boxes if n.lower() in before]
+        lens_file = lens_file_in(restored, wanted)
+        record["lens_file"] = lens_file.name
+        return lens_file, record
     except RuntimeError as error:
         oss.new()
         raise RuntimeError(f"{maker_file.name}: {error}") from error

@@ -170,6 +170,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return fit_blackbox.run(
             arguments.samples, arguments.fit_file, arguments.probe, arguments.transfer_order
         )
+    except KeyboardInterrupt:
+        print("\nStopped. To go on, run the same command again.", file=sys.stderr)
+        return 1
     except (HousingError, OSError, RuntimeError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

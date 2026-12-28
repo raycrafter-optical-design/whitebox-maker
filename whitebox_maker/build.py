@@ -28,7 +28,7 @@ from whitebox_maker.fit_blackbox import (
 )
 from whitebox_maker.housing import from_json, from_step
 from whitebox_maker.housing_outline import Housing
-from whitebox_maker.lens_rays import light_enters_left, reach
+from whitebox_maker.lens_rays import fits_somehow, light_enters_left, reach
 from whitebox_maker.pupil import FLOAT_BY_STOP_SIZE
 from whitebox_maker.surrogate_file import Surrogate
 from whitebox_maker.white_box_file import (
@@ -45,6 +45,7 @@ from whitebox_maker.white_box_file import (
 from whitebox_maker.zemax_archive import file_record
 
 SAME_LENGTH_MM = 0.1  # a housing within this of the lens's length sits exactly on it
+SHORTEST_SHARE = 0.9  # a housing shorter than this share of the lens is probably another lens's
 # The facts that go into the file under their own name
 COPIED = (
     "maker",
@@ -198,8 +199,13 @@ def settle_housing(
     if enters is None and not end_a_known:
         if by_rays is None:
             raise FactsError(
-                "which way round is the housing? The STEP file does not say, and light would fit "
-                "through it either way. Look at its picture (whitebox-maker housing draws it), and add "
+                "which way round is the housing? The STEP file does not say, and light would "
+                + (
+                    "fit through it either way"
+                    if fits_somehow(housing, light)
+                    else "not fit through it either way (is it the STEP file of the same lens?)"
+                )
+                + ". Look at its picture (whitebox-maker housing draws it), and add "
                 "--housing-light-enters left or --housing-light-enters right: the end where "
                 "light goes into the lens."
             )
@@ -303,6 +309,12 @@ def doubts(box: WhiteBox, fit: Surrogate) -> list[str]:
         and reach(fit, box.maker_field_deg).widest_mm > box.housing.widest_diameter_mm / 2
     ):
         said.append("Light goes wider than the housing. Is this the housing of the same lens?")
+    if box.housing and box.housing.length_mm < SHORTEST_SHARE * box.body_length_mm:
+        said.append(
+            f"The housing is {box.housing.length_mm:.1f} mm long and the lens in the maker's Zemax "
+            f"file {box.body_length_mm:.1f} mm, so glass would stick out of it. Is this the housing "
+            "of the same lens?"
+        )
     return said
 
 

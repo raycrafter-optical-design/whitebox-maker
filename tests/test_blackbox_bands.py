@@ -253,6 +253,12 @@ def test_the_check_across_the_shared_edge_fails_where_the_bands_do_not_join(monk
     for entry in surrogate.wavelengths:
         entry.fit_error = {"sampled": {"image_max_mm": 0.0, "path_max_waves": 0.0}}
     surrogate.source["interpolation_band_edges"] = [edge]
+    surrogate.source["zemax_reference_rays"] = {
+        "rays": 9,
+        "rays_compared": 9,
+        "image_max_mm": 0.0,
+        "rays_wrongly_passed_or_blocked": 0,
+    }
     failed = [row["name"] for row in fit_blackbox.acceptance(surrogate) if not row["ok"]]
     assert failed == [
         "0.78 um band edge, 0.8 um left out: path max (waves)",
@@ -320,7 +326,7 @@ def test_band_runs_of_other_rays_or_a_failed_run_are_refused(tmp_path):
         fit_blackbox.load_samples(tmp_path)
 
     (tmp_path / "visible" / "info.json").write_text(json.dumps({"failed": "Traceback ..."}))
-    with pytest.raises(ValueError, match="this run failed"):
+    with pytest.raises(ValueError, match="visible failed: Traceback"):
         fit_blackbox.load_samples(tmp_path)
 
 
@@ -337,3 +343,47 @@ def test_a_wavelength_two_runs_share_is_taken_once_if_the_lens_did_the_same_in_b
     fake_run(tmp_path / "other" / "612-1300nm", [0.612, 1.3], rays, output_shift=1e-6)
     with pytest.raises(ValueError, match="differ at the wavelength they share"):
         fit_blackbox.load_samples(tmp_path / "other")
+
+
+def test_a_sampling_that_failed_or_was_stopped_is_not_fitted(tmp_path):
+    """A single run that failed once ended in an error about a missing file, and of two planned
+    runs one alone was fitted, for half of the wavelengths, without a word."""
+    rays = np.arange(8.0).reshape(2, 4)
+    fake_run(tmp_path / "one", [0.40, 0.5], rays)
+    record, samples = tmp_path / "one" / "info.json", tmp_path / "one" / "samples.npz"
+    good, content = record.read_text(), samples.read_bytes()
+    record.write_text(json.dumps({"failed": "Traceback ...\nRuntimeError: no licence\n"}))
+    with pytest.raises(ValueError, match="failed: RuntimeError: no licence\nSample the lens again"):
+        fit_blackbox.load_samples(tmp_path / "one")
+    record.write_text(good)
+    samples.write_bytes(content[: len(content) // 2])
+    with pytest.raises(ValueError, match="damaged"):
+        fit_blackbox.load_samples(tmp_path / "one")
+    samples.unlink()
+    with pytest.raises(ValueError, match="no samples.npz"):
+        fit_blackbox.load_samples(tmp_path / "one")
+
+    fake_run(tmp_path / "two" / "400-612nm", [0.40, 0.612], rays)
+    record = tmp_path / "two" / "400-612nm" / "info.json"
+    plan = {"bands_um": [[0.40, 0.612], [0.612, 1.3]]}
+    record.write_text(json.dumps(json.loads(record.read_text()) | {"plan": plan}))
+    with pytest.raises(ValueError, match="lacks the samples of 612-1300nm"):
+        fit_blackbox.load_samples(tmp_path / "two")
+    fake_run(tmp_path / "two" / "612-1300nm", [0.612, 1.3], rays)
+    assert len(fit_blackbox.load_samples(tmp_path / "two")[0]["bands"]) == 2
+
+
+def test_a_probe_of_other_files_than_the_samples_is_refused():
+    """An archive can hold two lenses, and a maker's new file can have the old one's name."""
+    box = {"name": "a.ZBB", "sha256": "1"}
+    files = {"zar_sha256": "1", "lens_file": "a.zmx", "black_boxes": {"in_zemax": [box]}}
+    placed = files | {"black_boxes": {"in_zemax": [box], "placed": ["a.ZBB"]}}
+    assert fit_blackbox.same_maker_files(files, placed)
+    assert fit_blackbox.same_maker_files(None, files)  # samples made before this was recorded
+    assert fit_blackbox.same_maker_files({"zar_sha256": "1"}, files)
+    for other in (
+        {"zar_sha256": "2"},
+        {"lens_file": "b.zmx"},
+        {"black_boxes": {"in_zemax": [box | {"sha256": "2"}]}},
+    ):
+        assert not fit_blackbox.same_maker_files(files, files | other)

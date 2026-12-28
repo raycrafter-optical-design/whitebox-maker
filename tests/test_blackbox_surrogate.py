@@ -218,6 +218,10 @@ def test_the_check_against_zemaxs_reference_rays_runs_and_finds_the_lens_right()
     assert result["image_max_mm"] < 1e-6
     assert result["rays_wrongly_passed_or_blocked"] == 0
 
+    # A position Zemax did not give is an error that is not known, not one of 0
+    unknown = dict(data, reference_w1_f1_x=np.full(3, np.nan))
+    assert np.isnan(reference_check(surrogate, info, unknown)["image_max_mm"])
+
     # The same rays as a wide field on x: a check that read only hy would launch them on the axis
     wide = {
         "reference_pupil": pupil[:, ::-1],
@@ -274,27 +278,61 @@ def test_the_files_own_fields_are_the_angles_zemax_was_given():
 
 def fake_orders(monkeypatch, path_errors: dict[int, float], whole_domain_mm=lambda order: 0.0):
     """Give each order its worst path error, and an image error in the whole domain."""
-    tried = []
+    tried, given = [], []
 
-    def fake_fit(data, number, um, invariants, info, order):
+    def fake_fit(data, number, um, invariants, info, order, clipping):
         tried.append(order)
         whole = {"image_max_mm": whole_domain_mm(order), "path_max_waves": path_errors[order]}
         own = {"path_max_waves": path_errors[order]}
-        return SimpleNamespace(fit_error={"lens_file": own, "sampled": whole})
+        given.append(clipping)
+        return SimpleNamespace(
+            fit_error={"lens_file": own, "sampled": whole}, clipping=f"edge {number}"
+        )
 
     monkeypatch.setattr(fit_blackbox, "fit_wavelength", fake_fit)
-    return {"wavelengths": [{"number": 1, "um": 0.8}, {"number": 2, "um": 0.9}]}, tried
+    wavelengths = [{"number": 1, "um": 0.8}, {"number": 2, "um": 0.9}]
+    return {"wavelengths": wavelengths, "edges given": given}, tried
 
 
-def test_the_lowest_order_that_meets_the_path_target_is_chosen(monkeypatch):
+def test_the_lowest_order_that_meets_the_path_target_is_chosen(monkeypatch, capsys):
     info, tried = fake_orders(monkeypatch, {7: 4e-3, 9: 8e-4, 11: 5e-5})
 
     _, choice = choose_order(None, None, info, orders=(7, 9, 11), target_waves=1e-3)
 
-    assert tried == [7, 7, 9, 9]
+    assert tried == [7, 9, 9]  # order 7 is given up at the first wavelength
+    assert info["edges given"] == [None, "edge 1", None]  # fitted once at each
+    said = capsys.readouterr().out
+    assert "order 7 is not enough" in said and "2 of 2: 900 nm" in said
     assert choice["order"] == 9 and choice["path_max_waves_by_order"] == {"7": 4e-3, "9": 8e-4}
     with pytest.raises(ValueError, match="no order up to 11"):
         choose_order(None, None, info, orders=(7, 9, 11), target_waves=1e-6)
+
+
+def test_the_edge_of_the_lens_is_fitted_once_for_all_orders(monkeypatch):
+    rays = random_rays(3000, 8)
+    out, path, blocked = thin_lens(rays)
+    monkeypatch.setattr(
+        fit_blackbox, "sampled_rays", lambda *_arguments: (rays, out, path, blocked)
+    )
+    monkeypatch.setattr(fit_blackbox, "launched_for", lambda *_arguments: rays)
+    info = {
+        "field_angles_deg": [5.0],
+        "own_pupil_radius_mm": 2.0,
+        "surfaces": [{}, {}, {}, {"thickness": 50.0}],
+        "output_surface": 3,
+    }
+    invariants = Invariants(RADIUS_MM, SINE)
+    first = fit_blackbox.fit_wavelength(None, 1, 0.8, invariants, info, 2)
+    monkeypatch.setattr(fit_blackbox, "edge_rays", None)  # it would stop if it were asked again
+    second = fit_blackbox.fit_wavelength(None, 1, 0.8, invariants, info, 3, first.clipping)
+    assert second.clipping is first.clipping and second.transfer.order == 3
+    assert first.fit_error["sampled"]["image_max_mm"] < 1e-9
+
+    monkeypatch.setattr(
+        fit_blackbox, "sampled_rays", lambda *_a: (rays, out, path, np.ones(len(rays), bool))
+    )
+    with pytest.raises(ValueError, match="none of the rays at 800 nm got through"):
+        fit_blackbox.fit_wavelength(None, 1, 0.8, invariants, info, 2)
 
 
 def test_a_higher_order_is_tried_where_only_the_edge_of_the_domain_needs_it(monkeypatch):
@@ -316,3 +354,68 @@ def test_the_nearest_points_are_found_a_few_targets_at_a_time(monkeypatch):
     for target, chosen in zip(targets, found):
         nearest = np.argsort(((points - target) ** 2).sum(1))[:8]
         assert set(chosen) == set(nearest)
+
+
+# ---------------------------------------------- what a verdict must not pass
+
+
+def judged(**checks) -> list[str]:
+    """What fails of a made-up fit in which everything is good but for ``checks``: the held-out
+    rays (``sampled``), Zemax's own (``reference``) and those at the wide fields (``wide``)."""
+    good = {"rays": 1000, "rays_compared": 900, "rays_wrongly_passed_or_blocked": 0}
+    good |= {"image_max_mm": 1e-6, "path_max_waves": 1e-4}
+    surrogate = synthetic()
+    entry = surrogate.wavelengths[0]
+    entry.fit_error = {"sampled": good}
+    other = surrogate_file.Wavelength(0.9, entry.transfer, entry.clipping, {})
+    other.fit_error = {"sampled": good | checks.get("sampled", {})}
+    surrogate.wavelengths = [entry, other]
+    surrogate.source["zemax_reference_rays"] = good | checks.get("reference", {})
+    surrogate.source["zemax_wide_reference_rays"] = good | checks.get("wide", {})
+    return [row["name"] for row in fit_blackbox.acceptance(surrogate) if not row["ok"]]
+
+
+def test_a_good_fit_passes_with_a_few_rays_on_the_wrong_side_of_the_rim():
+    a_few = {"rays_wrongly_passed_or_blocked": 3}
+    assert judged(sampled=a_few, wide=a_few) == []
+
+
+@pytest.mark.parametrize("where", ["sampled", "wide"])
+def test_a_fit_that_stops_light_in_the_wrong_place_fails(where):
+    """Every ray at the wide fields could once be wrong, and the fit still passed."""
+    (failed,) = judged(**{where: {"rays_wrongly_passed_or_blocked": 500}})
+    assert "wrongly passed or blocked (%)" in failed
+
+
+def test_a_fit_that_was_not_compared_with_zemaxs_own_rays_fails():
+    """With all of them untraced nothing was compared, and "no error" counted as a pass."""
+    nothing = {"rays": 0, "rays_compared": 0, "image_max_mm": 0.0}
+    assert "not checked" in judged(reference=nothing)[0]
+    surrogate = synthetic()
+    surrogate.wavelengths[0].fit_error = {
+        "sampled": {"rays": 0, "image_max_mm": 0.0, "path_max_waves": 0.0}
+    }
+    assert (
+        "not checked" in [r["name"] for r in fit_blackbox.acceptance(surrogate) if not r["ok"]][0]
+    )
+
+
+@pytest.mark.parametrize("where", ["sampled", "reference", "wide"])
+def test_an_error_that_is_not_a_number_fails(where):
+    assert len(judged(**{where: {"image_max_mm": float("nan")}})) == 1
+
+
+def test_an_error_that_is_not_a_number_is_not_lost_on_the_way():
+    assert np.isnan(fit_blackbox.worst([0.0, float("nan"), 1.0]))
+    assert fit_blackbox.worst(value for value in (0.0, 2.0)) == 2.0
+
+
+def test_the_user_is_told_in_words_how_well_the_rim_is_known():
+    surrogate = synthetic()
+    sampled = {"rays": 1000, "rays_wrongly_passed_or_blocked": 0}
+    surrogate.wavelengths[0].fit_error = {"sampled": sampled}
+    assert "every test ray" in fit_blackbox.about_the_rim(surrogate)
+    surrogate.source["zemax_wide_reference_rays"] = sampled | {"rays_wrongly_passed_or_blocked": 2}
+    assert "0.2 % of the test rays" in fit_blackbox.about_the_rim(surrogate)
+    surrogate.source["zemax_wide_reference_rays"]["rays_wrongly_passed_or_blocked"] = 100
+    assert "too many" in fit_blackbox.about_the_rim(surrogate)

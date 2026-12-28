@@ -134,7 +134,12 @@ class Plan:
     @property
     def band_names(self) -> list[str]:
         """A folder name for each band, such as ``400-612nm``."""
-        return [f"{1000 * band[0]:.0f}-{1000 * band[-1]:.0f}nm" for band in self.bands_um]
+        return self.names_of_bands(self.bands_um)
+
+    @staticmethod
+    def names_of_bands(bands_um: Sequence[Sequence[float]]) -> list[str]:
+        """``band_names``, also of a plan read back from ``info.json``."""
+        return [f"{1000 * band[0]:.0f}-{1000 * band[-1]:.0f}nm" for band in bands_um]
 
     @property
     def seconds(self) -> float:

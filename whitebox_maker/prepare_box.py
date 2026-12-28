@@ -39,6 +39,7 @@ UNFOLD_CHECK_RAYS = [
 ]
 UNFOLD_TOLERANCE = 1e-8  # mm, and direction cosine
 SAME_ANGLE_DEG = 0.01
+TOUCHING_MM = 1e-3  # a gap smaller than this between the lens and what follows is none
 REST_ANGLE_DEG = 1e-3  # mirrors this close to rest are at rest; the unfolding is checked anyway
 VIGNETTING_FACTORS = ("VDX", "VDY", "VCX", "VCY", "VAN")
 
@@ -50,7 +51,7 @@ def check_layout(surfaces: list[dict[str, Any]]) -> None:
     ------
     ValueError
         If the object is near (the light enters from the focus side), the stop is not in front of
-        the box, or there is no air behind the box.
+        the box, or there is no air in front of the box or behind it.
     """
     box = box_surface(surfaces)
     stop = next(row["surface"] for row in surfaces if row["is_stop"])
@@ -61,7 +62,8 @@ def check_layout(surfaces: list[dict[str, Any]]) -> None:
             f"in this file the light starts {distance:g} mm in front of the first surface: it is "
             "for light that enters from the focus side. Many makers have a second file of the "
             "same lens for light from far away (often called 'forward'; for a tube lens, "
-            "'reverse'): use that one."
+            "'reverse'): use that one. A lens that is made for a near object only cannot be sampled "
+            "yet."
         )
     if stop > box:
         raise ValueError(
@@ -72,12 +74,27 @@ def check_layout(surfaces: list[dict[str, Any]]) -> None:
         raise ValueError(
             "the file has no surface behind the black box and its working distance: is it complete?"
         )
-    behind = str(surfaces[box + 1].get("material") or "").strip()
+    only_air = (
+        "A white box can only be made of a lens with air on both sides so far, so an immersion "
+        "objective cannot be sampled."
+    )
+
+    def material(surface: int) -> str:
+        name = str(surfaces[surface].get("material") or "").strip()
+        return "" if name.upper() in ("-", "MIRROR") else name
+
+    # Where light starts, at the stop, and just in front of the box
+    for surface in sorted({*range(stop + 1), box - 1}):
+        if material(surface):
+            raise ValueError(
+                f"the light reaches the black box through {material(surface)}, not air. {only_air}"
+            )
+    behind = material(box + 1)
+    gap_mm = surfaces[box + 1]["thickness"]  # None is infinity
+    if not behind and gap_mm is not None and abs(gap_mm) < TOUCHING_MM:
+        behind = material(box + 2)  # no air gap: the liquid or glass touches the lens
     if behind:
-        raise ValueError(
-            f"the black box ends in {behind}, not in air. A white box can only be made of a lens "
-            "with air on both sides so far, so an immersion objective cannot be sampled."
-        )
+        raise ValueError(f"the black box ends in {behind}, not in air. {only_air}")
 
 
 def has_mirrors(surfaces: list[dict[str, Any]]) -> bool:

@@ -107,3 +107,31 @@ def test_files_that_cannot_be_sampled_say_what_to_do():
     immersion.rows[3] = Row("Standard", 2.0, "WATER")
     with pytest.raises(ValueError, match="immersion objective cannot"):
         prepare_box.prepare(immersion)
+
+
+@pytest.mark.parametrize(
+    ("surface", "row"),
+    [
+        (0, Row("Standard", math.inf, "WATER")),  # light starts in water
+        (4, Row("Standard", 0.17, "WATER")),  # behind a gap of 0 mm, set below
+    ],
+)
+def test_liquid_on_either_side_of_the_lens_is_refused(surface, row):
+    """Such a lens was once sampled as if it were in air."""
+    lens = StandIn([800], [0, 3], 4.0, rim=(20, 10), behind=[(0.17, "BK7")])
+    prepare_box.check_layout(prepare_box.read_surfaces(lens))  # a cover glass behind air is fine
+    lens.rows[surface] = row
+    if surface == 4:
+        lens.rows[3].Thickness = 0.0
+    with pytest.raises(ValueError, match="WATER, not.* air"):
+        prepare_box.prepare(lens)
+
+
+def test_a_file_without_a_black_box_or_with_two_says_so():
+    lens = StandIn([800], [0, 3], 4.0, rim=(20, 10))
+    lens.rows.insert(3, Row("Black Box Lens", 5.0))
+    with pytest.raises(RuntimeError, match="holds 2 black boxes"):
+        prepare_box.prepare(lens)
+    lens.rows = [row for row in lens.rows if "Black" not in row.TypeName]
+    with pytest.raises(RuntimeError, match="no black box in this file.*RayCrafter can open"):
+        prepare_box.prepare(lens)

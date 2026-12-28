@@ -77,7 +77,7 @@ class Surrogate:
     image_z_mm: float
     wavelengths: list[Wavelength]
     # None: one band of every wavelength with ``INTERPOLATION_POWERS`` (what a file without
-    # an ``interpolation`` block means, and what RayCrafter reads at present)
+    # an ``interpolation`` block means)
     bands: list[Band] | None = None
 
     def band_wavelengths(self, wavelength_um: float) -> tuple[list[Wavelength], tuple[int, ...]]:

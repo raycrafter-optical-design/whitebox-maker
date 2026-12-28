@@ -72,10 +72,15 @@ def outside_mm(housing: Housing, light: Reach) -> float:
     return max(0.0, light.front_mm - end_a) + max(0.0, light.back_mm - end_b)
 
 
+def fits_somehow(housing: Housing, light: Reach) -> bool:
+    """Whether the light fits through a housing one way round or the other."""
+    return min(outside_mm(housing, light), outside_mm(housing.reversed(), light)) <= CLEARLY_MM
+
+
 def light_enters_left(housing: Housing, light: Reach) -> bool | None:
     """Whether light goes in at a housing's first end, judged by which of its ends are wide
-    enough for the rays; None if both ways round will do."""
+    enough for the rays; None if both ways round will do, or neither."""
     as_it_is, turned = outside_mm(housing, light), outside_mm(housing.reversed(), light)
-    if abs(as_it_is - turned) < CLEARLY_MM:
+    if abs(as_it_is - turned) < CLEARLY_MM or not fits_somehow(housing, light):
         return None
     return as_it_is < turned
