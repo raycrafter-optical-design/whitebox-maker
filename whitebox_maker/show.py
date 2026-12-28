@@ -82,9 +82,12 @@ class _Scene:
         self.box = box
         self.fit = surrogate_file.from_dict(box.fit)
         front, back = self.fit.lens_front_z_mm, self.fit.output_plane_z_mm
-        self.radius = box.drawn_radius_mm or max(reach(self.fit).widest_mm, 1.0)
+        light = reach(self.fit)
+        self.radius = box.drawn_radius_mm or max(light.widest_mm, 1.0)
         narrows = box.focus_side == "output" and box.kind != TUBE_LENS
-        self.housing = box.housing or _plain_body(self.radius, back - front, narrows)
+        self.housing = box.housing or _plain_body(
+            self.radius, back - front, max(0.6 * self.radius, light.back_mm) if narrows else None
+        )
         behind = box.housing_ends_behind_mm if box.housing else 0.0
         self.housing_end = back + behind
         self.housing_start = self.housing_end - self.housing.length_mm
@@ -209,9 +212,10 @@ class _Scene:
         )
 
 
-def _plain_body(radius_mm: float, length_mm: float, narrows: bool) -> Housing:
-    """A body for a lens without a housing: a tube, or narrower towards the focus."""
-    end_mm = 0.6 * radius_mm if narrows else radius_mm
+def _plain_body(radius_mm: float, length_mm: float, end_radius_mm: float | None) -> Housing:
+    """A body for a lens without a housing: a tube, or with ``end_radius_mm`` one that narrows
+    towards the focus, no further than the light that comes out."""
+    end_mm = min(end_radius_mm or radius_mm, radius_mm)
     return Housing(
         (
             Section(0.0, 0.7 * length_mm, radius_mm, radius_mm),

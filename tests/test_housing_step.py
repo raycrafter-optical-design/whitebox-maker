@@ -138,6 +138,21 @@ def test_preview_and_main(tmp_path, capsys):
     assert "--reversed" in capsys.readouterr().out
 
 
+def test_an_outline_that_was_edited_is_not_written_over(tmp_path, capsys, monkeypatch):
+    """The README asks for such edits ("marking": "knurl"); a second run once lost them."""
+    monkeypatch.chdir(tmp_path)
+    step = write_step(lens_body(), tmp_path / "a.step")
+    outline = tmp_path / "a.housing.json"
+    assert H.main([str(step)]) == 0
+    assert H.main([str(step), "--reversed"]) == 0  # turning it round is no edit
+    assert H.main([str(step)]) == 0
+
+    edited = outline.read_text().replace('"marking": ""', '"marking": "knurl"', 1)
+    outline.write_text(edited)
+    assert H.main([str(step)]) == 1 and "left as it is" in capsys.readouterr().err
+    assert outline.read_text() == edited
+
+
 def test_no_solid_is_refused(tmp_path):
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
 

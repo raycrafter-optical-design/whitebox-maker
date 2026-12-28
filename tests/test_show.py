@@ -5,7 +5,7 @@ import json
 import pytest
 from made_up import housing, write_fit
 
-from whitebox_maker import cli
+from whitebox_maker import cli, show
 from whitebox_maker.white_box_file import WhiteBox, write_white_box
 
 
@@ -50,3 +50,13 @@ def test_every_kind_of_lens_is_drawn_with_all_words_inside_the_page(
     assert cli.main(command) == 0
     assert "is good" in capsys.readouterr().out and picture.stat().st_size > 10_000
     assert outside == []
+
+
+def test_a_plain_body_is_wide_enough_for_the_light_that_comes_out(tmp_path):
+    """The rays of an objective without a housing were drawn outside the end of its body."""
+    fit = json.loads(write_fit(tmp_path / "f.json").read_text())
+    box = WhiteBox(maker="Acme", part_number="O", kind="microscope objective", fit=fit)
+    scene = show._Scene(box)
+    end_mm = scene.housing.sections[-1].end_radius_mm
+    heights = [abs(y[0]) for beam in scene.beams for z, y in beam if z[0] > scene.housing_start]
+    assert max(heights) <= end_mm

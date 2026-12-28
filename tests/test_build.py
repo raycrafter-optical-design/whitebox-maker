@@ -3,7 +3,9 @@
 import pytest
 from made_up import housing, write_fit, write_samples
 
+from whitebox_maker import build as whitebox_build
 from whitebox_maker import cli
+from whitebox_maker.housing_outline import Housing, Section
 from whitebox_maker.white_box_file import read_white_box
 
 NAMED = ["--maker", "Acme", "--part-number", "SL-50", "--kind", "scan lens"]
@@ -66,6 +68,20 @@ def test_a_housing_that_seems_the_wrong_way_round_is_doubted_and_can_be_turned(f
     turned = [*NAMED, "--housing", "h.json", "--housing-light-enters", "right"]
     assert "NOTE" not in build(capsys, *turned)[1]
     assert read_white_box(folder / FILE).housing == narrow
+
+
+def test_the_housing_of_another_lens_is_doubted(folder, capsys, monkeypatch):
+    """Light wider than either end once "settled" which way round the housing of another lens is."""
+    tiny = Housing((Section(0.0, 10.0, 3.0, 3.0), Section(10.0, 20.0, 5.0, 5.0)), "silver")
+    monkeypatch.setattr(whitebox_build, "from_step", lambda _path: (tiny, None, []))
+    (folder / "tiny.step").write_bytes(b"")
+    options = [*NAMED, "--housing", "tiny.step", "--housing-fits", "B"]
+    status, said = build(capsys, *options)
+    assert status == 1 and "which way round" in said and "STEP file of the same lens?" in said
+
+    status, said = build(capsys, *options, "--housing-light-enters", "left")
+    assert status == 0 and "Light goes wider than the housing" in said
+    assert "glass would stick out" in said
 
 
 def test_the_samples_say_what_the_makers_file_has(folder, capsys):
