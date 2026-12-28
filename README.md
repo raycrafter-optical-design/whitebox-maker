@@ -1,7 +1,8 @@
 # whitebox-maker
 
-> **In progress.** The fit is tested on seven real lenses. That the tool plans the sampling of any
-> lens by itself is new, and not yet tried in OpticStudio: see [the first run](docs/first_run.md).
+> **In progress.** The fit is tested on seven real lenses. That the tool plans the sampling of a lens by
+> itself is new: it has done so in OpticStudio for two lenses, whose white boxes came out as those we
+> had ([the first run](docs/first_run.md)). RayCrafter cannot open the finished file yet.
 
 Some lens makers give out their lenses only as Zemax "black boxes": Zemax traces light through
 them, but nobody can see the prescription, and no other program can read them.
@@ -13,8 +14,13 @@ other lens. How it works, in a few sentences: [Black-box lenses](https://raycraf
 - **To make one** you need the maker's Zemax file and OpticStudio (Windows, with a licence).
 - **To use one** you need neither.
 
-The black box is never opened: the tool only asks Zemax to trace rays through it. Whether you may
-pass on what you make is between you and the lens's maker. This repository holds no maker's files.
+The black box is never opened: the tool only asks Zemax to trace rays through it. This repository
+holds no maker's files.
+
+**What you may do with a maker's file is for the maker to say.** Read the terms that came with it
+before you make a white box, and again before you give one to anybody else; if they do not say, ask.
+The finished file holds the fit, the housing's outline and the names of the maker's files, but neither
+those files nor any traced ray. The folder of samples does hold traced rays: keep it to yourself.
 
 The finished white box is **one file for each lens**, such as `Acme_SL-50.raycrafter-whitebox`. It
 holds what the lens does to light, its name, what its housing looks like and where all that came
@@ -55,8 +61,10 @@ plan does not cover how you use the lens, add any of these to the next command:
 
     whitebox-maker make MyLens.zar MyLens.step --maker Acme --part-number SL-50 --kind "scan lens"
 
-It reads the housing, traces rays in OpticStudio (some minutes), fits the white box, and puts all of
-it into one file. **If it stops with a question, add the answer to the same command and run it
+It reads the housing, traces rays in OpticStudio (some minutes), fits the white box (a minute or two,
+up to about ten for a lens with a wide range of wavelengths), and puts all of it into one file.
+Close OpticStudio first. Zemax keeps a copy of the maker's black box in its own
+`BlackBoxes` folder, as when you open the file yourself; the tool leaves it there. **If it stops with a question, add the answer to the same command and run it
 again.** What is done is not repeated. For most lenses with a STEP file it asks two things:
 
 - *Which way round is the housing?* A STEP file does not say. Look at `housing.png`, in the folder
@@ -68,6 +76,11 @@ again.** What is done is not repeated. For most lenses with a STEP file it asks 
 at the right end? Do the rays come out of the housing, not through its side? Does it say PASS?
 
 That is all: the `.raycrafter-whitebox` file is the finished white box.
+
+`PASS` means that the fit agrees with rays Zemax traced and the fit had not seen: within 0.0001 mm at
+the image and 0.01 waves of path. Where the lens cuts a beam, up to 2 % of the rays may be on the
+wrong side of its edge (real lenses had 0.3 % at most); the picture says how many are. That matters
+only for the brightness of a beam that the lens cuts.
 
 **What does not work yet:** immersion objectives (a lens must have air on both sides), and files
 where the light starts at the focus. The tool says so. If the black box does not work at some
