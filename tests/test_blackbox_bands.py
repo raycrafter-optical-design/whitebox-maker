@@ -8,6 +8,7 @@ import pytest
 
 from whitebox_maker import fit_blackbox, surrogate_file
 from whitebox_maker.ray_transfer import Clipping, Invariants, RayTransfer
+from whitebox_maker.sampling_plan import Asked, wavelength_bands
 from whitebox_maker.surrogate_file import (
     INTERPOLATION_FEWEST,
     INTERPOLATION_POWERS,
@@ -208,6 +209,32 @@ def test_bands_are_chosen_when_one_band_is_not_enough(monkeypatch):
     assert fit_blackbox.within_limits(edge["agreement"]) and edge["agreement"]["rays"] == 2
 
 
+def test_one_run_takes_the_wide_powers_where_the_usual_ones_are_not_enough(monkeypatch):
+    surrogate = flint_surrogate()
+    surrogate.wavelengths = [w for w in surrogate.wavelengths if w.um <= 0.78]
+    info = flint_runs(monkeypatch, surrogate)
+    del info["bands"]  # as a sampling in one run has it
+
+    error, _tried = fit_blackbox.choose_interpolation(surrogate, info, None)
+
+    assert fit_blackbox.within_limits(error)
+    assert surrogate.bands == [Band(0.40, 0.78, INTERPOLATION_POWERS_WIDE)]
+
+
+@pytest.mark.parametrize("ends_nm", [(400, 780), (400, 1300), (450, 1100), (680, 1600)])
+@pytest.mark.parametrize("glass", ["N-BK7", "SF11"])
+def test_the_wavelengths_a_plan_chooses_can_be_interpolated(ends_nm, glass):
+    """200 mm of either glass, each wavelength left out in turn, with the powers the fit may use."""
+    bands, _why = wavelength_bands([0.92, 0.70], Asked(*ends_nm))
+    for band in bands:
+        assert len(band) > len(INTERPOLATION_POWERS_WIDE) + 1
+        error_mm = min(
+            leave_one_out_path_error_mm(glass, band, powers)
+            for powers in (INTERPOLATION_POWERS, INTERPOLATION_POWERS_WIDE)
+        )
+        assert error_mm / (band[0] * 1e-3) < fit_blackbox.PATH_LIMIT_WAVES / 5
+
+
 def test_the_check_across_the_shared_edge_fails_where_the_bands_do_not_join(monkeypatch):
     """0.80 um sampled 0.002 mm (about 2.5 waves) off the glass: interpolated without it from
     0.78 um upwards it is that far off, and the infrared band, pulled by it, no longer meets the
@@ -243,13 +270,14 @@ def test_bands_that_meet_share_one_wavelength_and_others_are_not_an_edge():
     assert fit_blackbox.band_edges(surrogate) == []
 
 
-def fake_run(folder, wavelengths, rays, entry_key="u"):
+def fake_run(folder, wavelengths, rays, output_shift=0.0):
     """One band run's folder: ``info.json`` and ``samples.npz`` of ``wavelengths`` (um)."""
     folder.mkdir(parents=True)
     arrays = {"reference_pupil": np.zeros((2, 2))}
     for number, um in enumerate(wavelengths, start=1):
         arrays[f"w{number}_fit_normalised"] = rays
         arrays[f"w{number}_fit_path_mm"] = np.full(len(rays), um)
+        arrays[f"w{number}_fit_output"] = um * rays + output_shift
         arrays[f"reference_w{number}_f1_x"] = np.full(2, um)
     np.savez(folder / "samples.npz", **arrays)
     info = {
@@ -294,3 +322,18 @@ def test_band_runs_of_other_rays_or_a_failed_run_are_refused(tmp_path):
     (tmp_path / "visible" / "info.json").write_text(json.dumps({"failed": "Traceback ..."}))
     with pytest.raises(ValueError, match="this run failed"):
         fit_blackbox.load_samples(tmp_path)
+
+
+def test_a_wavelength_two_runs_share_is_taken_once_if_the_lens_did_the_same_in_both(tmp_path):
+    rays = np.arange(8.0).reshape(2, 4)
+    fake_run(tmp_path / "same" / "400-612nm", [0.40, 0.612], rays)
+    fake_run(tmp_path / "same" / "612-1300nm", [0.612, 1.3], rays)
+    info, data = fit_blackbox.load_samples(tmp_path / "same")
+    assert [entry["um"] for entry in info["wavelengths"]] == [0.40, 0.612, 1.3]
+    assert [row["wavelength"] for row in info["reference"]] == [1, 2, 3]
+    assert data["w3_fit_path_mm"][0] == 1.3 and "w4_fit_path_mm" not in data
+
+    fake_run(tmp_path / "other" / "400-612nm", [0.40, 0.612], rays)
+    fake_run(tmp_path / "other" / "612-1300nm", [0.612, 1.3], rays, output_shift=1e-6)
+    with pytest.raises(ValueError, match="differ at the wavelength they share"):
+        fit_blackbox.load_samples(tmp_path / "other")

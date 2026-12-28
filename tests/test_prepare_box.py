@@ -4,90 +4,106 @@ import math
 from types import SimpleNamespace
 
 import pytest
+from stand_in import Row, StandIn
 
 from whitebox_maker import prepare_box
 
 
-def surface(number: int, thickness: float, is_stop: bool = False, kind: str = "Standard") -> dict:
-    return {"surface": number, "thickness": thickness, "is_stop": is_stop, "type": kind}
+def test_a_file_with_its_stop_on_surface_one_is_left_alone():
+    lens = StandIn([800], [0, 10], 4.0, rim=(20, 10))
+    assert prepare_box.unfold_before_box(lens) is None
+    assert len(lens.rows) == 5
 
 
-def test_a_file_with_its_stop_on_surface_one_is_left_alone(monkeypatch):
-    rows = [surface(0, 0.0), surface(1, 12.0, is_stop=True), surface(2, 5.0, kind="BlackBox")]
-    monkeypatch.setattr(prepare_box, "read_surfaces", lambda probe: rows)
+def test_mirrors_are_taken_out_and_their_angles_become_the_fields():
+    lens = StandIn([1064], [0], 12.0, rim=(60, 30), mirror_angles_deg=[10, 0, 20, 10])
 
-    assert prepare_box.unfold_before_box(SimpleNamespace()) is None
+    prepared = prepare_box.prepare(lens)
 
-
-def test_unfolding_keeps_the_path_length_from_stop_to_box(monkeypatch):
-    # Object, a dummy, the stop, two mirrors (the second leg runs backwards), the box, image
-    rows = [
-        surface(0, math.inf),
-        surface(1, 0.0),
-        surface(2, 12.0, is_stop=True),
-        surface(3, -20.0),
-        surface(4, 7.0),
-        surface(5, 50.0, kind="BlackBox"),
-        surface(6, 0.0),
-    ]
-    stop_cell = SimpleNamespace(Thickness=12.0, ThicknessCell=SimpleNamespace(MakeSolveFixed=list))
-    removed = []
-
-    def remove(index):
-        removed.append(index)
-        del rows[index]
-        for number, row in enumerate(rows):  # as Zemax renumbers its surfaces
-            row["surface"] = number
-
-    editor = SimpleNamespace(RemoveSurfaceAt=remove, GetSurfaceAt=lambda index: stop_cell)
-    probe = SimpleNamespace(
-        oss=SimpleNamespace(
-            LDE=editor, MCE=SimpleNamespace(NumberOfConfigurations=1), update_status=lambda: "Okay"
-        ),
-        trace=lambda rays, to_surface, wave: [{"error": 0, "x": 1, "y": 2, "l": 0, "m": 0}] * 4,
-    )
-    monkeypatch.setattr(prepare_box, "read_surfaces", lambda probe: rows)
-    monkeypatch.setattr(prepare_box, "read_settings", lambda probe: {"primary_wavelength": 1})
-
-    done = prepare_box.unfold_before_box(probe)
-
-    assert removed == [4, 3, 1]
-    assert stop_cell.Thickness == pytest.approx(39.0)
-    assert done["surfaces_removed"] == 3
+    done = prepared["unfolded_before_box"]
+    assert done["surfaces_removed"] == 4  # a dummy in front of the stop, and the mirror's three
+    assert done["stop_to_box_mm"] == pytest.approx(25.0)  # 5 and, folded back, 20
+    assert lens.rows[1].Thickness == pytest.approx(25.0) and lens.rows[1].IsStop
+    assert prepared["field_angles_deg"] == pytest.approx([0, 10, 20])
+    assert [field.Y for field in lens.fields.members] == pytest.approx([0, 10, 20])
+    assert prepared["box_surface"] == 2 and lens.NumberOfConfigurations == 1
 
 
-def test_image_height_fields_become_the_chief_rays_angles(monkeypatch):
-    held = [SimpleNamespace(X=0.0, Y=0.0), SimpleNamespace(X=0.0, Y=10.0)]
-    state = {"field_type": "RealImageHeight"}
+def test_mirrors_behind_a_stop_on_surface_one_are_taken_out_too():
+    lens = StandIn([1064], [0], 12.0, rim=(60, 30), mirror_angles_deg=[0, 15])
+    del lens.rows[1]  # the dummy
+    assert lens.rows[1].IsStop
+    assert prepare_box.prepare(lens)["field_angles_deg"] == pytest.approx([0, 15])
 
-    def settings(probe):
-        return {
-            "field_type": state["field_type"],
-            "primary_wavelength": 1,
-            "fields": [{"x": field.X, "y": field.Y} for field in held],
-        }
 
-    def trace(rays, to_surface, wave):
-        # A positive image height is reached by a ray going down, at 3 deg for the outer field
-        angles = [math.radians(-3.0 * hy) for _, hy, _, _ in rays]
-        return [{"error": 0, "m": math.sin(a), "n": math.cos(a)} for a in angles]
+def test_mirrors_that_are_never_at_rest_stop_the_sampling():
+    lens = StandIn([1064], [0], 12.0, rim=(60, 30), mirror_angles_deg=[10, 20])
+    with pytest.raises(RuntimeError, match="no configuration with the mirrors at rest"):
+        prepare_box.prepare(lens)
 
-    fields = SimpleNamespace(
-        SetFieldType=lambda kind: state.update(field_type=kind),
-        GetField=lambda number: held[number - 1],
-    )
-    probe = SimpleNamespace(
-        trace=trace,
-        oss=SimpleNamespace(
-            SystemData=SimpleNamespace(Fields=fields), update_status=lambda: "Okay"
-        ),
-        zos=SimpleNamespace(
-            ZOSAPI=SimpleNamespace(
-                SystemData=SimpleNamespace(FieldType=SimpleNamespace(Angle="Angle"))
-            )
-        ),
-    )
-    monkeypatch.setattr(prepare_box, "read_settings", settings)
 
-    assert prepare_box.fields_as_angles(probe) == pytest.approx([0.0, 3.0])
-    assert [field.Y for field in held] == pytest.approx([0.0, 3.0])
+def test_unfolding_that_changes_the_rays_stops_the_sampling(monkeypatch):
+    lens = StandIn([1064], [0, 5], 12.0, rim=(60, 30), mirror_angles_deg=[0, 10])
+    outputs = iter([[(1.0, 0.0)], [(1.1, 0.0)]])
+    monkeypatch.setattr(prepare_box, "radial_output", lambda *_: next(outputs))
+    with pytest.raises(RuntimeError, match="unfolding changed the rays"):
+        prepare_box.unfold_before_box(lens)
+
+
+def test_image_height_fields_become_the_chief_rays_angles():
+    lens = StandIn([800], [0, 6, 11], 20.0, rim=(189, 26), focal_length_mm=200.0)
+
+    prepared = prepare_box.prepare(lens)
+
+    wanted = [math.degrees(math.atan(height / 200)) for height in (0, 6, 11)]
+    assert prepared["field_angles_deg"] == pytest.approx(wanted)
+    assert [field.Y for field in lens.fields.members] == pytest.approx(wanted)
+    assert lens.field_kind == "Angle"
+    assert prepared["settings_as_authored"]["field_type"] == "RealImageHeight"
+
+
+def test_fields_off_both_axes_are_put_on_one_at_the_same_angle_to_the_axis():
+    lens = StandIn([800], [0, 3], 4.0, rim=(20, 10))
+    lens.fields.members[1].X = 4.0
+    (_, angle) = prepare_box.prepare(lens)["field_angles_deg"]
+    assert angle == pytest.approx(5.0, abs=0.02)
+    assert (lens.fields.members[1].X, lens.fields.members[1].Y) == (0.0, pytest.approx(angle))
+
+
+def test_a_beam_given_by_an_f_number_becomes_a_diameter():
+    lens = StandIn([800], [0, 3], 4.0, rim=(20, 10), aperture_type="ImageSpaceFNum")
+    assert prepare_box.prepare(lens)["own_pupil_radius_mm"] == pytest.approx(2.0)
+    assert lens.aperture.ApertureType == "EntrancePupilDiameter"
+
+
+def test_vignetting_factors_and_rectangular_fields_are_undone():
+    lens = StandIn([800], [0, 3], 4.0, rim=(20, 10))
+    lens.fields.members[1].VCY = 0.2
+    lens.fields.Normalization = "Rectangular"
+    kinds = SimpleNamespace(Radial="Radial")
+    lens.zos.ZOSAPI.SystemData.FieldNormalizationType = kinds
+    prepare_box.prepare(lens)
+    assert lens.fields.members[1].VCY == 0.0 and lens.fields.Normalization == "Radial"
+
+
+def test_a_plan_can_have_other_fields_than_the_file():
+    lens = StandIn([800], [0, 3, -3], 4.0, rim=(20, 10))
+    prepared = prepare_box.prepare(lens, [0.0, 7.0])
+    assert [field.Y for field in lens.fields.members] == [0.0, 7.0, 7.0]
+    assert prepared["field_angles_deg"] == [0.0, 3.0]
+
+
+def test_files_that_cannot_be_sampled_say_what_to_do():
+    from_the_focus = StandIn([800], [0, 3], 4.0, rim=(20, 10), object_mm=42.0)
+    with pytest.raises(ValueError, match="second file of the same lens"):
+        prepare_box.prepare(from_the_focus)
+
+    stop_behind = StandIn([800], [0, 3], 4.0, rim=(20, 10))
+    stop_behind.rows.insert(3, stop_behind.rows.pop(1))
+    with pytest.raises(ValueError, match="is behind the black box"):
+        prepare_box.prepare(stop_behind)
+
+    immersion = StandIn([800], [0, 3], 4.0, rim=(20, 10))
+    immersion.rows[3] = Row("Standard", 2.0, "WATER")
+    with pytest.raises(ValueError, match="immersion objective cannot"):
+        prepare_box.prepare(immersion)

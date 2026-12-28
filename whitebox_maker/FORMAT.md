@@ -45,13 +45,12 @@ a wavelength of the file's own, its entry is used unchanged.
 
 Eight powers follow the dispersion of a crown glass from 0.40 to 1.30 um to about 1e-9 in index,
 but not a dense flint's (3e-6 in index for SF11: a wave or more in a long path). Where the
-leave-one-out check of `fit_blackbox` finds one band of wavelengths not accurate enough and the
-samples came from separate runs (Cousa: a visible and an infrared one), the file is fitted in
-bands, each interpolated on its own, and is **version 2**: a reader of version 1 refuses it. The
-bands meet with no gap: a band starts at the last wavelength of the band below it (Cousa: the
-infrared band's `[0.78, 1.3]` and the visible band's `[0.405, 0.78]` share the visible run's
-0.78 um), so a reader must take the lower band for the shared wavelength itself, which is the
-file's own entry in any case. The file then has
+leave-one-out check of `fit_blackbox` finds one band with these powers not accurate enough, the
+file is fitted in bands, one for each run of the sampling (a single run is one band), each
+interpolated on its own and with more powers where they are needed. It is then **version 2**: a
+reader of version 1 refuses it. The bands meet with no gap: a band starts at the last wavelength
+of the band below it (say `[0.4, 0.612]` and `[0.612, 1.3]`), so a reader must take the lower
+band for the shared wavelength itself, which is the file's own entry in any case. The file then has
 
     "interpolation": {"bands": [{"um": [low, high], "powers": [-12, -10, ..., 8]}, ...]}
 

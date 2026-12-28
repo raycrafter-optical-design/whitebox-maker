@@ -6,7 +6,7 @@ Runs on any computer::
     ... --transfer-order 8     # this polynomial order, not the lowest that will do
 
 ``<samples>`` is the folder ``whitebox-maker sample`` wrote for the lens. It holds the samples
-(or the folders of its bands, ``visible/`` and ``infrared/``, which are merged) and
+(or the folders of its runs, such as ``400-612nm/`` and ``612-1300nm/``, which are merged) and
 ``probe.json``, from which the length of the box is taken. The errors are measured on the sampled
 test rays, which take no part in the fit.
 
@@ -25,7 +25,6 @@ from typing import Any
 
 import numpy as np
 
-from whitebox_maker.known_lenses import UNFOLDED_FIELD_ANGLES_DEG, of_lens
 from whitebox_maker.pupil import entrance_pupil_radius_mm
 from whitebox_maker.ray_transfer import Clipping, Invariants, RayTransfer
 from whitebox_maker.surrogate_file import (
@@ -63,6 +62,9 @@ CLIPPING_ORDER = 7
 EDGE_GRID = (21, 31)
 EDGE_NEIGHBOURS = 8
 NEAREST_DISTANCES_AT_ONCE = 2_000_000  # in ``nearest_points``
+OLD_FIELD_FACTOR = 1.2  # see ``own_field_angles_deg``
+# Two runs that share a wavelength must have the same rays there (mm, and direction cosine)
+SAME_RAYS = 1e-9
 # Spread allowed in the box's length as worked out from different rays
 LENGTH_TOLERANCE_MM = 1e-8
 PROVENANCE = "vendor-bbl-derived"
@@ -76,11 +78,10 @@ PATH_LIMIT_WAVES = 1e-2
 def own_field_angles_deg(info: dict[str, Any]) -> list[float]:
     """The angles to the axis (degrees) of the lens file's own fields, as Zemax traced them.
 
-    ``settings_as_authored`` has them only where the maker's file gives angles and the sampler
-    left them alone. ``field_angles_deg`` has them where the file gives image heights (TL200-2P2)
-    or its scan is in mirrors that the sampler removed (FTH100-1064). The FTH100-1064 samples of
-    2026-12-18 were made before the sampler recorded the latter, so for them the angles are read
-    where the sampler took them from: ``known_lenses.UNFOLDED_FIELD_ANGLES_DEG``.
+    The sampler records them (``field_angles_deg``). Older samples have them only where the
+    maker's file gives angles and the sampler left them alone (``settings_as_authored``), or, where
+    scan mirrors were removed, through the domain: it was always ``OLD_FIELD_FACTOR`` times the
+    largest of them, and the reference rays say what share of the largest each one is.
 
     Raises
     ------
@@ -90,19 +91,23 @@ def own_field_angles_deg(info: dict[str, Any]) -> list[float]:
     if info.get("field_angles_deg"):
         return [abs(float(angle)) for angle in info["field_angles_deg"]]
     if info.get("unfolded_before_box"):
-        angles = of_lens(UNFOLDED_FIELD_ANGLES_DEG, info["name"])
-        if angles is None:
-            raise ValueError(
-                f"{info['name']} had mirrors removed and its samples do not say at which field "
-                "angles: sample it again."
-            )
-        return [abs(float(angle)) for angle in angles]
+        largest_deg = info["domain"]["largest_field_deg"] / OLD_FIELD_FACTOR
+        return sorted({abs(row["hy"]) * largest_deg for row in info["reference"]})
     authored = info["settings_as_authored"]
     if "Angle" not in str(authored.get("field_type", "Angle")):
         raise ValueError(
             f"no angles recorded for fields of type {authored['field_type']}: sample the lens again."
         )
     return [math.hypot(field["x"], field["y"]) for field in authored["fields"]]
+
+
+def own_beam_radius_mm(info: dict[str, Any]) -> float:
+    """The radius (mm) of the lens file's own beam: as the sampler recorded it, or for older
+    samples from the file's settings."""
+    recorded = info.get("own_pupil_radius_mm")
+    if recorded is not None:
+        return float(recorded)
+    return entrance_pupil_radius_mm(info["settings_as_authored"], info["surfaces"])
 
 
 def band_folders(samples: Path) -> list[Path]:
@@ -115,7 +120,8 @@ def load_samples(samples: Path) -> tuple[dict[str, Any], Any]:
     """The ``info.json`` and the sampled arrays of a lens: one run, or its band runs merged.
 
     Band folders (``samples/<band>/``) win over an ``info.json`` of the folder itself, which may
-    be an older run. Their wavelengths are put in order and numbered from 1, as in one run
+    be an older run. A wavelength that two runs share is taken once, after checking that the lens
+    did the same in both. Their wavelengths are put in order and numbered from 1, as in one run
     (``w<number>_...``, ``reference_w<number>_f<field>_...``). The info gains ``bands``: each
     run's name and shortest and longest wavelength.
 
@@ -123,7 +129,7 @@ def load_samples(samples: Path) -> tuple[dict[str, Any], Any]:
     ------
     ValueError
         If a run failed or its samples are missing, the runs are not of the same lens, domain
-        and rays, or two runs have the same wavelength.
+        and rays, or two runs do not agree at a wavelength that both have.
     """
     folders = band_folders(samples)
     if not folders:
@@ -136,7 +142,7 @@ def load_samples(samples: Path) -> tuple[dict[str, Any], Any]:
         if "failed" in info or not (folder / "samples.npz").exists():
             raise ValueError(
                 f"{folder}: this run failed: {info.get('failed', 'no samples.npz')}\n"
-                f"Sample that band again (--range --band {folder.name})."
+                "Sample the lens again."
             )
         runs.append((folder.name, info, np.load(folder / "samples.npz")))
 
@@ -160,8 +166,17 @@ def load_samples(samples: Path) -> tuple[dict[str, Any], Any]:
         for index, (_name, info, _data) in enumerate(runs)
         for entry in info["wavelengths"]
     )
-    if any(b[0] - a[0] < 1e-6 for a, b in zip(ordered, ordered[1:])):
-        raise ValueError(f"two bands both have a wavelength: {[um for um, _, _ in ordered]}")
+    shared = [(a, b) for a, b in zip(ordered, ordered[1:]) if b[0] - a[0] < 1e-6]
+    for (um, one, number_in_one), repeated in shared:
+        _, other, number_in_other = repeated
+        first_rays = runs[one][2][f"w{number_in_one}_fit_output"]
+        other_rays = runs[other][2][f"w{number_in_other}_fit_output"]
+        if not np.allclose(first_rays, other_rays, rtol=0, atol=SAME_RAYS, equal_nan=True):
+            raise ValueError(
+                f"the runs {runs[one][0]} and {runs[other][0]} differ at the wavelength they "
+                f"share, {um:g} um: they are not of the same lens. Sample it again."
+            )
+        ordered.remove(repeated)
     renumbered = {(index, old): new for new, (_um, index, old) in enumerate(ordered, start=1)}
 
     pattern = re.compile(r"^(w|reference_w|reference_wide_w)(\d+)(_.*)$")
@@ -169,13 +184,14 @@ def load_samples(samples: Path) -> tuple[dict[str, Any], Any]:
     for index, (_name, _info, data) in enumerate(runs):
         for key in data.files:
             found = pattern.match(key)
-            if found:
+            if found and (index, int(found.group(2))) in renumbered:
                 new = renumbered[(index, int(found.group(2)))]
                 arrays[f"{found.group(1)}{new}{found.group(3)}"] = data[key]
     wavelengths = [
         {**entry, "number": renumbered[(index, entry["number"])]}
         for index, (_name, info, _data) in enumerate(runs)
         for entry in info["wavelengths"]
+        if (index, entry["number"]) in renumbered
     ]
 
     def merged_rows(kind: str) -> list[dict[str, Any]]:
@@ -183,6 +199,7 @@ def load_samples(samples: Path) -> tuple[dict[str, Any], Any]:
             {**row, "wavelength": renumbered[(index, row["wavelength"])]}
             for index, (_name, info, _data) in enumerate(runs)
             for row in info.get(kind, [])
+            if (index, row["wavelength"]) in renumbered
         ]
         return sorted(rows, key=lambda row: (row["wavelength"], row["field"]))
 
@@ -219,6 +236,8 @@ def corrected_fall_back(fall_back: dict[str, Any]) -> dict[str, Any]:
     box gave an error at all of them while one was out of its range. What it refused on its own
     is what was dropped.
     """
+    if "dropped_um" not in fall_back:
+        return fall_back
     return {**fall_back, "refused_um": list(fall_back["dropped_um"])}
 
 
@@ -418,8 +437,7 @@ def fit_wavelength(
     edge, edge_blocked = edge_rays(invariants, inputs, blocked)
     clipping.fit(np.vstack([inputs, edge]), np.concatenate([blocked, edge_blocked]))
 
-    authored = info["settings_as_authored"]
-    own_radius = entrance_pupil_radius_mm(authored, info["surfaces"])
+    own_radius = own_beam_radius_mm(info)
     own_sine = math.sin(math.radians(max(own_field_angles_deg(info))))
     test = sets["test"][0]
     own = (np.hypot(test[:, 0], test[:, 1]) <= own_radius) & (
@@ -548,23 +566,25 @@ def choose_interpolation(
     return that error and what was tried.
 
     One band of every wavelength with the file's usual powers (what RayCrafter reads today) is
-    taken if its leave-one-out error is within the limits. If not, and the samples came from
-    more than one run (``info["bands"]``), each run is a band of its own, interpolated on its
-    own, with the usual powers or, if those are not enough, ``INTERPOLATION_POWERS_WIDE`` (the
-    lower error is kept). The bands meet at a shared wavelength, the last of the run below, so
-    that no wavelength between the runs is left out (``bridge_check`` tests it). The dispersion
-    of a glass is steeper in the blue, and 8 powers cannot follow a dense flint across 0.40 to
-    1.30 um (``tests/test_unit/test_blackbox_bands.py``).
+    taken if its leave-one-out error is within the limits. If not, each run of the samples
+    (``info["bands"]``; a single run is one) is a band of its own, interpolated on its own, with
+    the usual powers or, if those are not enough, ``INTERPOLATION_POWERS_WIDE`` (the lower error
+    is kept). The bands meet at a shared wavelength, the last of the run below, so that no
+    wavelength between the runs is left out (``bridge_check`` tests it). The dispersion of a glass
+    is steeper in the blue, and 8 powers cannot follow a dense flint across 0.40 to 1.30 um
+    (``tests/test_blackbox_bands.py``).
     """
     tried: dict[str, Any] = {}
     surrogate.bands = None
     single = leave_one_out(surrogate, info, data)
     tried["one band"] = {k: v for k, v in single.items() if k != "by_band"}
-    if within_limits(single) or len(info.get("bands", [])) < 2:
+    if within_limits(single):
         return single, tried
+    ends = {"low_um": surrogate.wavelengths[0].um, "high_um": surrogate.wavelengths[-1].um}
+    runs = info.get("bands") or [{"name": "all", **ends}]
 
     chosen: list[Band] = []
-    for run in sorted(info["bands"], key=lambda run: run["low_um"]):  # from the shortest
+    for run in sorted(runs, key=lambda run: run["low_um"]):  # from the shortest
         # The bands meet with no gap: a band starts at the last wavelength of the band below it
         # (Cousa: the infrared band at the visible run's 0.78 um), so that a wavelength between
         # the runs is interpolated from samples on both sides
@@ -583,7 +603,9 @@ def choose_interpolation(
             if within_limits(error):
                 break
         chosen.append(Band(low_um, run["high_um"], best[0]))
-    surrogate.bands = chosen
+    # One band with the usual powers is what a file without bands means
+    usual = len(chosen) == 1 and chosen[0].powers == INTERPOLATION_POWERS
+    surrogate.bands = None if usual else chosen
     return leave_one_out(surrogate, info, data), tried
 
 
@@ -660,7 +682,8 @@ def acceptance(surrogate: Surrogate) -> list[dict[str, Any]]:
         # The rays wrongly passed or blocked there are printed, not judged: the lens cuts those
         # fields, and how close a fitted edge must follow the cut is not decided yet.
         wide = surrogate.source["zemax_wide_reference_rays"]
-        rows.append(("Zemax wide fields: image max (mm)", wide["image_max_mm"], IMAGE_LIMIT_MM))
+        if wide["rays_compared"]:  # with none, there is nothing to pass
+            rows.append(("Zemax wide fields: image max (mm)", wide["image_max_mm"], IMAGE_LIMIT_MM))
     return [
         {"name": name, "value": float(value), "limit": float(limit), "ok": bool(value <= limit)}
         for name, value, limit in rows
@@ -681,8 +704,7 @@ def reference_check(
     which Zemax needs the chief ray, and where that is stopped every other ray is an error too,
     though some do pass the box (the LSM04-BB at 15 degrees)."""
     pupil = data["reference_pupil"]
-    authored = info["settings_as_authored"]
-    radius = entrance_pupil_radius_mm(authored, info["surfaces"])
+    radius = own_beam_radius_mm(info)
     largest_field_deg = max(own_field_angles_deg(info))
     to_image_mm = surrogate.image_z_mm - surrogate.output_plane_z_mm
     result = {"rays": 0, "rays_compared": 0, "image_max_mm": 0.0}
@@ -718,7 +740,9 @@ def choose_order(
 ) -> tuple[list[Wavelength], dict[str, Any]]:
     """Fit every wavelength at the lowest order in ``orders`` whose worst held-out path error, in
     the part of the domain the lens file uses, is at most ``target_waves`` (see the comment at
-    ``TRANSFER_ORDERS``). One order serves every wavelength, as the file's interpolation needs.
+    ``TRANSFER_ORDERS``), and whose errors in the whole domain are within the limits of
+    ``acceptance``; if no order meets the limits, the highest that meets the target. One
+    order serves every wavelength, as the file's interpolation needs.
 
     Returns
     -------
@@ -732,6 +756,7 @@ def choose_order(
         If even the highest order is above the target.
     """
     tried: dict[str, float] = {}
+    best = None
     for order in orders:
         wavelengths = [
             fit_wavelength(data, entry["number"], entry["um"], invariants, info, order)
@@ -740,11 +765,14 @@ def choose_order(
         worst = max(entry.fit_error["lens_file"]["path_max_waves"] for entry in wavelengths)
         tried[str(order)] = worst
         if worst <= target_waves:
-            choice = {"order": order, "target_waves": target_waves}
-            return wavelengths, choice | {"path_max_waves_by_order": tried}
+            best = wavelengths, {"order": order, "target_waves": target_waves}
+            if all(within_limits(entry.fit_error["sampled"]) for entry in wavelengths):
+                break
+    if best is not None:
+        return best[0], best[1] | {"path_max_waves_by_order": tried}
     raise ValueError(
         f"no order up to {orders[-1]} brings the path error to {target_waves} waves: {tried}. "
-        "Sample with more rays or a narrower domain, or ask for an order with --transfer-order."
+        "Sample a narrower field or beam (--field-deg, --beam-mm)."
     )
 
 
