@@ -486,13 +486,26 @@ def fit_wavelength(
     invariants: Invariants,
     info: dict[str, Any],
     order: int,
+    clipping: Clipping | None = None,
 ) -> Wavelength:
     """Fit one wavelength with a transfer of polynomial order ``order``, and measure it on the
-    test rays."""
+    test rays. ``clipping`` is that of this wavelength where it has been fitted already (it does
+    not depend on ``order``, and takes about as long as the transfer).
+
+    Raises
+    ------
+    ValueError
+        If Zemax traced none of the rays, or launched others than the samples describe.
+    """
     sets = {}
     for name in ("fit", "test"):
         inputs, out, path_mm, blocked = sampled_rays(data, wave, name)
         rebuilt = launched_for(data, info, wave, name)
+        if blocked.all():
+            raise ValueError(
+                f"none of the rays at {1000 * um:g} nm got through the lens, so there is nothing to "
+                "fit. Sample a smaller field or beam (--field-deg, --beam-mm)."
+            )
         if np.abs(rebuilt[~blocked] - inputs[~blocked]).max() > 1e-9:
             raise ValueError("the rays Zemax launched are not those the coordinates describe")
         sets[name] = (rebuilt, out, path_mm, blocked)
@@ -500,9 +513,10 @@ def fit_wavelength(
     inputs, out, path_mm, blocked = sets["fit"]
     transfer = RayTransfer(invariants, order)
     transfer.fit(inputs[~blocked], out[~blocked], path_mm[~blocked])
-    clipping = Clipping(invariants, CLIPPING_ORDER)
-    edge, edge_blocked = edge_rays(invariants, inputs, blocked)
-    clipping.fit(np.vstack([inputs, edge]), np.concatenate([blocked, edge_blocked]))
+    if clipping is None:
+        clipping = Clipping(invariants, CLIPPING_ORDER)
+        edge, edge_blocked = edge_rays(invariants, inputs, blocked)
+        clipping.fit(np.vstack([inputs, edge]), np.concatenate([blocked, edge_blocked]))
 
     own_radius = own_beam_radius_mm(info)
     own_sine = math.sin(math.radians(max(own_field_angles_deg(info))))
@@ -843,13 +857,15 @@ def choose_order(
     the part of the domain the lens file uses, is at most ``target_waves`` (see the comment at
     ``TRANSFER_ORDERS``), and whose errors in the whole domain are within the limits of
     ``acceptance``; if no order meets the limits, the highest that meets the target. One
-    order serves every wavelength, as the file's interpolation needs.
+    order serves every wavelength, as the file's interpolation needs, so an order is given up at the
+    first wavelength where it misses the target. Each step is printed, as this takes minutes.
 
     Returns
     -------
     tuple
         The fitted wavelengths, and what was chosen and why: ``order``, ``target_waves`` and
-        ``path_max_waves_by_order`` (the worst error of each order tried).
+        ``path_max_waves_by_order`` (the worst error of each order tried; of one that was given up,
+        up to there).
 
     Raises
     ------
@@ -858,11 +874,23 @@ def choose_order(
     """
     tried: dict[str, float] = {}
     best = None
+    clippings: dict[int, Clipping] = {}
+    count = len(info["wavelengths"])
     for order in orders:
-        wavelengths = [
-            fit_wavelength(data, entry["number"], entry["um"], invariants, info, order)
-            for entry in info["wavelengths"]
-        ]
+        print(f"Fitting {count} wavelengths with polynomials of order {order}", flush=True)
+        wavelengths = []
+        for done, entry in enumerate(info["wavelengths"], start=1):
+            number, um = entry["number"], entry["um"]
+            fitted = fit_wavelength(
+                data, number, um, invariants, info, order, clippings.get(number)
+            )
+            clippings[number] = fitted.clipping
+            wavelengths.append(fitted)
+            path_waves = fitted.fit_error["lens_file"]["path_max_waves"]
+            print(f"  {done} of {count}: {1000 * um:g} nm, {path_waves:.1e} waves off", flush=True)
+            if not path_waves <= target_waves:
+                print(f"  order {order} is not enough (at most {target_waves:g})", flush=True)
+                break
         largest_path = worst(e.fit_error["lens_file"]["path_max_waves"] for e in wavelengths)
         tried[str(order)] = largest_path
         if largest_path <= target_waves:
@@ -931,6 +959,7 @@ def fit(
         **geometry(info, probe),
     )
     if len(wavelengths) >= INTERPOLATION_FEWEST:
+        print("Testing the wavelengths in between, by leaving out each in turn", flush=True)
         error, tried = choose_interpolation(surrogate, info, data)
         surrogate.source["interpolation_leave_one_out"] = {
             key: error[key] for key in ("image_max_mm", "path_max_waves")

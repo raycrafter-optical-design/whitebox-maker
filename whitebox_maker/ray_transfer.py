@@ -105,9 +105,11 @@ class RayTransfer:
         design = np.vstack(
             [np.hstack([terms * r[:, i, None], terms * d[:, i, None]]) for i in (0, 1)]
         )
-        for name, first in (("position", 0), ("direction", 2)):
-            target = np.concatenate([out[:, first], out[:, first + 1]])
-            self.coefficients[name] = np.linalg.lstsq(design, target, rcond=None)[0]
+        # Position and direction have the same design matrix: solving for both at once takes half
+        # the time
+        targets = np.vstack([out[:, [0, 2]], out[:, [1, 3]]])
+        both = np.linalg.lstsq(design, targets, rcond=None)[0]
+        self.coefficients["position"], self.coefficients["direction"] = both.T.copy()
         self.coefficients["path"] = np.linalg.lstsq(terms, path_mm, rcond=None)[0]
 
     def __call__(self, rays: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

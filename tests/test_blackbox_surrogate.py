@@ -278,27 +278,61 @@ def test_the_files_own_fields_are_the_angles_zemax_was_given():
 
 def fake_orders(monkeypatch, path_errors: dict[int, float], whole_domain_mm=lambda order: 0.0):
     """Give each order its worst path error, and an image error in the whole domain."""
-    tried = []
+    tried, given = [], []
 
-    def fake_fit(data, number, um, invariants, info, order):
+    def fake_fit(data, number, um, invariants, info, order, clipping):
         tried.append(order)
         whole = {"image_max_mm": whole_domain_mm(order), "path_max_waves": path_errors[order]}
         own = {"path_max_waves": path_errors[order]}
-        return SimpleNamespace(fit_error={"lens_file": own, "sampled": whole})
+        given.append(clipping)
+        return SimpleNamespace(
+            fit_error={"lens_file": own, "sampled": whole}, clipping=f"edge {number}"
+        )
 
     monkeypatch.setattr(fit_blackbox, "fit_wavelength", fake_fit)
-    return {"wavelengths": [{"number": 1, "um": 0.8}, {"number": 2, "um": 0.9}]}, tried
+    wavelengths = [{"number": 1, "um": 0.8}, {"number": 2, "um": 0.9}]
+    return {"wavelengths": wavelengths, "edges given": given}, tried
 
 
-def test_the_lowest_order_that_meets_the_path_target_is_chosen(monkeypatch):
+def test_the_lowest_order_that_meets_the_path_target_is_chosen(monkeypatch, capsys):
     info, tried = fake_orders(monkeypatch, {7: 4e-3, 9: 8e-4, 11: 5e-5})
 
     _, choice = choose_order(None, None, info, orders=(7, 9, 11), target_waves=1e-3)
 
-    assert tried == [7, 7, 9, 9]
+    assert tried == [7, 9, 9]  # order 7 is given up at the first wavelength
+    assert info["edges given"] == [None, "edge 1", None]  # fitted once at each
+    said = capsys.readouterr().out
+    assert "order 7 is not enough" in said and "2 of 2: 900 nm" in said
     assert choice["order"] == 9 and choice["path_max_waves_by_order"] == {"7": 4e-3, "9": 8e-4}
     with pytest.raises(ValueError, match="no order up to 11"):
         choose_order(None, None, info, orders=(7, 9, 11), target_waves=1e-6)
+
+
+def test_the_edge_of_the_lens_is_fitted_once_for_all_orders(monkeypatch):
+    rays = random_rays(3000, 8)
+    out, path, blocked = thin_lens(rays)
+    monkeypatch.setattr(
+        fit_blackbox, "sampled_rays", lambda *_arguments: (rays, out, path, blocked)
+    )
+    monkeypatch.setattr(fit_blackbox, "launched_for", lambda *_arguments: rays)
+    info = {
+        "field_angles_deg": [5.0],
+        "own_pupil_radius_mm": 2.0,
+        "surfaces": [{}, {}, {}, {"thickness": 50.0}],
+        "output_surface": 3,
+    }
+    invariants = Invariants(RADIUS_MM, SINE)
+    first = fit_blackbox.fit_wavelength(None, 1, 0.8, invariants, info, 2)
+    monkeypatch.setattr(fit_blackbox, "edge_rays", None)  # it would stop if it were asked again
+    second = fit_blackbox.fit_wavelength(None, 1, 0.8, invariants, info, 3, first.clipping)
+    assert second.clipping is first.clipping and second.transfer.order == 3
+    assert first.fit_error["sampled"]["image_max_mm"] < 1e-9
+
+    monkeypatch.setattr(
+        fit_blackbox, "sampled_rays", lambda *_a: (rays, out, path, np.ones(len(rays), bool))
+    )
+    with pytest.raises(ValueError, match="none of the rays at 800 nm got through"):
+        fit_blackbox.fit_wavelength(None, 1, 0.8, invariants, info, 2)
 
 
 def test_a_higher_order_is_tried_where_only_the_edge_of_the_domain_needs_it(monkeypatch):
