@@ -29,11 +29,11 @@ ray is stopped by one and passed by the other. In the whole domain that both hav
 
 **Not predicted:**
 
-- The Cousa's fit took 15 minutes and said nothing. It now takes a fraction of that, and prints each
+- The Cousa's fit took 15 minutes and said nothing. It now takes about a third of that, and prints each
   wavelength.
 - The rays beside the rim were written down but not judged. They are now, with a wide limit
   (`RIM_LIMIT_PERCENT` in `fit_blackbox.py`).
-- 773 of the 25,000 rays for the Cousa ended with `error 2` (they miss the surface of the box).
+- 773 of the 62,500 rays for the Cousa ended with `error 2` (they miss the surface of the box).
 - Each step in OpticStudio ends with `FRU__delta_init(): Attempt to start when running!`, printed by
   OpticStudio. It did no harm.
 
