@@ -15,7 +15,7 @@ OUTLINE = "#382719"
 BODY = "#1668c4"
 
 
-def _marks(section: Section) -> list[tuple[list, list]]:
+def marks(section: Section) -> list[tuple[list, list]]:
     """Lines along a knurl, or short ticks of a scale, spaced evenly round the barrel."""
     radius = (section.start_radius_mm + section.end_radius_mm) / 2
     length = section.end_mm - section.start_mm
@@ -51,7 +51,7 @@ def draw_on(axes, housing: Housing, profile: Profile | None = None, flipped: boo
         radius = np.array([section.start_radius_mm, section.end_radius_mm])
         fill = BAND_FILL if section.band else FILLS[housing.colour]
         axes.fill_between(z, -radius, radius, color=fill, linewidth=0)
-        for z_mm, y_mm in _marks(section):
+        for z_mm, y_mm in marks(section):
             axes.plot(z_mm, y_mm, color="#6b6b6b", lw=0.5)
         for end, size in zip(z, radius):
             axes.plot([end, end], [-size, size], color=OUTLINE, lw=0.4, alpha=0.5)
@@ -79,10 +79,12 @@ def draw(
     path: str | Path,
     profile: Profile | None = None,
     flipped: bool = False,
+    ends: tuple[str, str] = ("end A", "end B"),
 ) -> None:
     """Write the picture to a PNG or SVG file (the kind is taken from the name).
 
-    Parameters are those of :func:`draw_on`, and ``path``, the file to write.
+    Parameters are those of :func:`draw_on`, ``path``, the file to write, and ``ends``, what to
+    call the two ends.
     """
     from matplotlib.figure import Figure
 
@@ -96,7 +98,7 @@ def draw(
     axes.set_aspect("equal")
     axes.set_xlim(-0.15 * length, 1.15 * length)
     axes.set_ylim(-1.15 * radius, 1.35 * radius)
-    for end, label, side in ((0.0, "end A", "right"), (length, "end B", "left")):
+    for end, label, side in ((0.0, ends[0], "right"), (length, ends[1], "left")):
         offset = -0.02 * length if side == "right" else 0.02 * length
         axes.text(end + offset, 0, label, ha=side, va="center", fontsize=11, fontweight="bold")
     subtitle = "black: outline"
@@ -106,6 +108,6 @@ def draw(
         f"length {length:.2f} mm, widest diameter {housing.widest_diameter_mm:.2f} mm\n{subtitle}",
         fontsize=10,
     )
-    axes.set_xlabel("mm from end A")
+    axes.set_xlabel(f"mm from {ends[0]}")
     axes.set_ylabel("mm")
     figure.savefig(path, dpi=130)

@@ -19,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
+from whitebox_maker.housing_outline import HousingError
+
 STATION_MM = 0.05  # spacing of the cuts along the axis
 MESH_MM = 0.02  # how far a triangle may lie from the true surface
 MESH_ANGLE_RAD = 0.1
@@ -27,10 +29,6 @@ OUTER_PERCENTILE = 90.0  # what reaches out over less than the rest of the circl
 MERIDIANS = 8  # directions in which the outline is followed along the axis, to find threads
 CHUNK = 200_000  # (triangle, cut) pairs handled at once, to stay small in memory
 ROUND_FACE_SHARE = 0.05  # the axis must carry at least this share of the body's surface
-
-
-class HousingError(Exception):
-    """Why a housing could not be made, in words for the person who gave the file."""
 
 
 @dataclass

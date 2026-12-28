@@ -14,6 +14,7 @@ STEP file (``housing_step``) or typed by hand from a drawing, as JSON::
 
 ``start_mm`` 0 is end A, where light goes into the white box; the last ``end_mm`` is end B.
 ``marking`` is "", "knurl" (a thread or knurl) or "scale"; ``band`` is true for a painted ring.
+A housing whose two halves move apart (a correction collar) may have ``joint_mm``, where they meet.
 """
 
 from __future__ import annotations
@@ -21,18 +22,20 @@ from __future__ import annotations
 import argparse
 import colorsys
 import json
-import math
 import sys
-from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-from whitebox_maker.housing_step import HousingError, Profile, read_profile
-
-MARKINGS = ("", "knurl", "scale")
-COLOURS = ("silver", "graphite", "blue")  # the housing colours RayCrafter draws
+from whitebox_maker.housing_outline import (
+    COLOURS,
+    Housing,
+    HousingError,
+    Section,
+    housing_from_dict,
+)
+from whitebox_maker.housing_step import Profile, read_profile
 
 # What nobody would see in the picture.
 RADIUS_STEP_MM = 0.15
@@ -44,79 +47,6 @@ GROOVES = 5
 GROOVE_PITCH_MM = 2.0
 GROOVE_DEPTH_MM = 0.08
 KNURL_TEETH = 40  # a straight knurl has at least this many teeth round the circle
-
-
-@dataclass(frozen=True)
-class Section:
-    """A length of the housing.
-
-    Attributes
-    ----------
-    start_mm, end_mm : float
-        Where it begins and ends, from end A.
-    start_radius_mm, end_radius_mm : float
-        Its radius at each of those.
-    marking : str
-        What is on it: "", "knurl" or "scale".
-    band : bool
-        Whether it is a painted ring.
-    """
-
-    start_mm: float
-    end_mm: float
-    start_radius_mm: float
-    end_radius_mm: float
-    marking: str = ""
-    band: bool = False
-
-
-@dataclass(frozen=True)
-class Housing:
-    """The sections from end A to end B, and the colour's name (None if it is not known)."""
-
-    sections: tuple[Section, ...]
-    colour: str | None = None
-
-    @property
-    def length_mm(self) -> float:
-        """From end A to end B."""
-        return self.sections[-1].end_mm
-
-    @property
-    def widest_diameter_mm(self) -> float:
-        """Twice the largest radius."""
-        return 2 * max(max(s.start_radius_mm, s.end_radius_mm) for s in self.sections)
-
-    def radius_at(self, z_mm: np.ndarray) -> np.ndarray:
-        """The radius at each position; 0 beyond the ends."""
-        z_mm = np.asarray(z_mm, dtype=float)
-        radius = np.zeros_like(z_mm)
-        for section in self.sections:
-            inside = (z_mm >= section.start_mm) & (z_mm <= section.end_mm)
-            share = (z_mm[inside] - section.start_mm) / (section.end_mm - section.start_mm)
-            change = section.end_radius_mm - section.start_radius_mm
-            radius[inside] = section.start_radius_mm + share * change
-        return radius
-
-    def reversed(self) -> Housing:
-        """The same housing turned end for end."""
-        length = self.length_mm
-        sections = tuple(
-            replace(
-                section,
-                start_mm=round(length - section.end_mm, 3),
-                end_mm=round(length - section.start_mm, 3),
-                start_radius_mm=section.end_radius_mm,
-                end_radius_mm=section.start_radius_mm,
-            )
-            for section in self.sections[::-1]
-        )
-        return replace(self, sections=sections)
-
-    def to_json(self) -> str:
-        """As the JSON text described at the top of this module, one section to a line."""
-        lines = ",\n".join(f"    {json.dumps(asdict(section))}" for section in self.sections)
-        return f'{{\n  "colour": {json.dumps(self.colour)},\n  "sections": [\n{lines}\n  ]\n}}\n'
 
 
 def from_json(text: str) -> Housing:
@@ -143,48 +73,7 @@ def from_json(text: str) -> Housing:
             f"This is not valid JSON: line {error.lineno}, column {error.colno}: {error.msg}. "
             "Look there for a missing comma, quote or bracket."
         ) from error
-    if not isinstance(data, dict) or not isinstance(data.get("sections"), list):
-        raise HousingError('The file needs a list called "sections", inside curly brackets.')
-    if not data["sections"]:
-        raise HousingError('"sections" is empty: give at least one.')
-    colour = data.get("colour")
-    if colour is not None and colour not in COLOURS:
-        raise HousingError(f'"colour" is {colour!r}: use one of {", ".join(COLOURS)}, or null.')
-
-    numbers = ("start_mm", "end_mm", "start_radius_mm", "end_radius_mm")
-    sections: list[Section] = []
-    for count, item in enumerate(data["sections"], start=1):
-        where = f"Section {count}"
-        if not isinstance(item, dict):
-            raise HousingError(f"{where} must be inside curly brackets.")
-        unknown = set(item) - {*numbers, "marking", "band"}
-        if unknown:
-            raise HousingError(
-                f"{where} has {', '.join(sorted(unknown))}, which is not known. The names are "
-                f"{', '.join(numbers)}, marking and band."
-            )
-        for name in numbers:
-            value = item.get(name)
-            if type(value) not in (int, float) or not math.isfinite(value):
-                raise HousingError(f"{where} needs a number for {name}.")
-        if item.get("marking", "") not in MARKINGS:
-            raise HousingError(f'{where}: marking must be "", "knurl" or "scale".')
-        if not isinstance(item.get("band", False), bool):
-            raise HousingError(f"{where}: band must be true or false.")
-        section = Section(**item)
-        if section.end_mm <= section.start_mm:
-            raise HousingError(f"{where} ends at {section.end_mm} mm, not after where it starts.")
-        if min(section.start_radius_mm, section.end_radius_mm) <= 0:
-            raise HousingError(f"{where}: both radii must be more than 0.")
-        before = sections[-1].end_mm if sections else 0.0
-        if abs(section.start_mm - before) > 0.001:
-            what = "the one before it ends" if sections else "end A is"
-            raise HousingError(
-                f"{where} starts at {section.start_mm} mm but {what} at {before} mm: "
-                "make the two the same."
-            )
-        sections.append(section)
-    return Housing(tuple(sections), colour)
+    return housing_from_dict(data)
 
 
 def from_step(path: str | Path) -> tuple[Housing, Profile, list[str]]:
