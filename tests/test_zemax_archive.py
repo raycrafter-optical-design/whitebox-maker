@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from whitebox_maker import zemax_archive
+from whitebox_maker import probe_blackbox, zemax_archive
 
 LENS_FILE = "Lens_BB.ZMX"
 ARCHIVE_CONTENTS = {LENS_FILE: b"lens", "Lens.ZBB": b"box", "COATING.DAT": b"coatings"}
@@ -101,7 +101,7 @@ def test_a_box_unpacked_beside_the_lens_is_placed_once_and_never_replaced(tmp_pa
 def test_a_box_the_archive_lists_must_be_in_zemax(tmp_path):
     restored, boxes = tmp_path / "restored", tmp_path / "BlackBoxes"
     restored.mkdir()
-    with pytest.raises(RuntimeError, match="not in"):
+    with pytest.raises(RuntimeError, match="did not put it in"):
         zemax_archive.black_boxes_for_zemax(restored, boxes, [LENS_FILE, "Lens.ZBB"])
     assert zemax_archive.black_boxes_for_zemax(restored, boxes, [LENS_FILE])["in_zemax"] == []
 
@@ -110,7 +110,7 @@ def test_the_lens_file_is_found_by_name_or_alone(tmp_path):
     (tmp_path / "a.zmx").write_bytes(b"")
     assert zemax_archive.lens_file_in(tmp_path).name == "a.zmx"
     (tmp_path / "b.ZMX").write_bytes(b"")
-    assert zemax_archive.lens_file_in(tmp_path, "b.ZMX").name == "b.ZMX"
+    assert zemax_archive.lens_file_in(tmp_path, "b.zmx").name == "b.ZMX"  # as Windows would
     with pytest.raises(RuntimeError, match="expected one lens file"):
         zemax_archive.lens_file_in(tmp_path)
     with pytest.raises(RuntimeError, match="c.zmx"):
@@ -133,6 +133,23 @@ def test_an_archive_is_opened_and_zemax_lets_go(tmp_path):
     assert record["black_boxes"]["placed"] == []
     installed = tmp_path / "Zemax" / "BlackBoxes" / "Lens.ZBB"
     assert record["black_boxes"]["in_zemax"][0]["sha256"] == zemax_archive.sha256_of(installed)
+    assert record["lens_file"] == LENS_FILE
+    assert record["black_boxes"]["already_there"] == []
+
+
+def test_a_box_that_zemax_had_before_the_archive_was_opened_is_told(tmp_path, capsys):
+    """Zemax's archive tool leaves it as it is, so an older version of the lens could be traced."""
+    archive = archive_file(tmp_path)
+    zos, oss = stand_in_zemax(tmp_path)
+    zos.version = "24"
+    installed = tmp_path / "Zemax" / "BlackBoxes" / "Lens.ZBB"
+    installed.parent.mkdir(parents=True)
+    installed.write_bytes(b"an older version")
+
+    probe_blackbox.probe_lens(zos, oss, archive, tmp_path / "out")
+
+    assert "already had a black box called Lens.ZBB" in capsys.readouterr().out
+    assert installed.read_bytes() == b"an older version"
 
 
 # ---- A loose download: lens file, black box and .ZDA, no archive ----

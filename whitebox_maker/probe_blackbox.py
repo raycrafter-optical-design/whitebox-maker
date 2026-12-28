@@ -27,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from whitebox_maker.zemax_archive import opened_lens_file
+from whitebox_maker.zemax_archive import black_box_folder, opened_lens_file
 
 OPERANDS = ["EFFL", "ISFN", "WFNO", "EPDI", "ENPP", "EXPD", "EXPP"]
 PUPIL_POINTS = [(0.0, 0.0), (0.0, 1.0), (0.0, -1.0), (1.0, 0.0), (0.0, 0.5), (0.7, 0.7)]
@@ -484,6 +484,12 @@ def probe_lens(
             with opened_lens_file(zos, oss, maker_file, black_box, lens_file_name) as opened:
                 source, record = opened
                 probe.found["vendor files"] = record
+                for name in record.get("black_boxes", {}).get("already_there", []):
+                    print(
+                        f"    Zemax already had a black box called {name}, and uses that one. If the "
+                        f"maker has changed the lens since, move it out of {black_box_folder(zos)} "
+                        "and run this again."
+                    )
                 if probe.attempt("load", lambda: load_lens_file(probe, source)) is None:
                     return
                 probe_loaded(probe, scratch)

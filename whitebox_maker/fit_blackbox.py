@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import zipfile
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ import numpy as np
 
 from whitebox_maker.pupil import entrance_pupil_radius_mm
 from whitebox_maker.ray_transfer import Clipping, Invariants, RayTransfer
+from whitebox_maker.sampling_plan import Plan
 from whitebox_maker.surrogate_file import (
     INTERPOLATION_FEWEST,
     INTERPOLATION_POWERS,
@@ -124,6 +126,33 @@ def band_folders(samples: Path) -> list[Path]:
     return sorted(p for p in samples.iterdir() if p.is_dir() and (p / "info.json").exists())
 
 
+def read_run(folder: Path) -> tuple[dict[str, Any], Any]:
+    """The ``info.json`` and the arrays of one run of the sampling.
+
+    Raises
+    ------
+    ValueError
+        If the run failed, or its files are missing or damaged.
+    """
+    again = "Sample the lens again."
+    try:
+        info = json.loads((folder / "info.json").read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise ValueError(f"{folder / 'info.json'} is damaged. {again}") from error
+    if "failed" in info:
+        reason = info["failed"].strip().splitlines()[-1]
+        raise ValueError(f"the sampling in {folder} failed: {reason}\n{again}")
+    file = folder / "samples.npz"
+    if not file.is_file():
+        raise ValueError(f"there is no samples.npz in {folder}. {again}")
+    if not zipfile.is_zipfile(file):  # an .npz is a zip, and one cut short has lost its end
+        raise ValueError(
+            f"{file} is damaged, or was not copied to its end. Copy it again, or sample the lens "
+            "again."
+        )
+    return info, np.load(file)
+
+
 def load_samples(samples: Path) -> tuple[dict[str, Any], Any]:
     """The ``info.json`` and the sampled arrays of a lens: one run, or its band runs merged.
 
@@ -136,23 +165,20 @@ def load_samples(samples: Path) -> tuple[dict[str, Any], Any]:
     Raises
     ------
     ValueError
-        If a run failed or its samples are missing, the runs are not of the same lens, domain
-        and rays, or two runs do not agree at a wavelength that both have.
+        If a run failed, or one of those planned or its samples are missing, the runs are not of
+        the same lens, domain and rays, or two runs do not agree at a wavelength that both have.
     """
     folders = band_folders(samples)
-    if not folders:
-        return json.loads((samples / "info.json").read_text(encoding="utf-8")), np.load(
-            samples / "samples.npz"
+    runs = [(folder.name, *read_run(folder)) for folder in folders or [samples]]
+    planned = Plan.names_of_bands(runs[0][1].get("plan", {}).get("bands_um", []))
+    missing = [name for name in planned if name not in {folder.name for folder in folders}]
+    if missing and len(planned) > 1:
+        raise ValueError(
+            f"{samples} lacks the samples of {', '.join(missing)}: the sampling was stopped before "
+            "its end. Sample the lens again."
         )
-    runs = []
-    for folder in folders:
-        info = json.loads((folder / "info.json").read_text(encoding="utf-8"))
-        if "failed" in info or not (folder / "samples.npz").exists():
-            raise ValueError(
-                f"{folder}: this run failed: {info.get('failed', 'no samples.npz')}\n"
-                "Sample the lens again."
-            )
-        runs.append((folder.name, info, np.load(folder / "samples.npz")))
+    if not folders:
+        return runs[0][1], runs[0][2]
 
     first = runs[0][1]
     for name, info, data in runs[1:]:
@@ -247,6 +273,25 @@ def corrected_fall_back(fall_back: dict[str, Any]) -> dict[str, Any]:
     if "dropped_um" not in fall_back:
         return fall_back
     return {**fall_back, "refused_um": list(fall_back["dropped_um"])}
+
+
+def same_maker_files(one: dict[str, Any] | None, other: dict[str, Any] | None) -> bool:
+    """Whether two records of the maker's files (``zemax_archive``) are of the same ones, as far as
+    both say. The names alone do not tell: a maker's newer file often has the name of the old one,
+    and an archive can hold several lens files."""
+    if not one or not other:
+        return True
+
+    def which(record: dict[str, Any]) -> dict[str, Any]:
+        said = {key: record.get(key) for key in ("zar_sha256", "lens_file", "loose_files")}
+        return said | {"boxes": (record.get("black_boxes") or {}).get("in_zemax")}
+
+    first, second = which(one), which(other)
+    return all(
+        first[key] == second[key]
+        for key in first
+        if first[key] is not None and second[key] is not None
+    )
 
 
 def box_length_mm(probe: dict[str, Any]) -> float:
@@ -856,6 +901,11 @@ def fit(
         raise ValueError(
             f"the probe is of {probe['archive']}, the samples of {info['archive']}: give the "
             "probe.json of the same file."
+        )
+    if not same_maker_files(probe["found"].get("vendor files"), info.get("vendor_files")):
+        raise ValueError(
+            f"{probe_file} is of other files of the maker's than the samples: another lens file, or "
+            "another version of it, was opened in that folder later. Sample the lens again."
         )
     if "box surface" not in probe["found"] or "ray agreement" not in probe["found"]:
         raise ValueError(
