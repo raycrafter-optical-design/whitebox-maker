@@ -1,8 +1,47 @@
 # The first run in OpticStudio
 
-The rules that plan a sampling have been tested with stand-ins only. This is the first try in
-OpticStudio, on two lenses whose white boxes are known already. The predictions were written before
-the run. It takes about 20 minutes at the PC, most of it waiting.
+The rules that plan a sampling had been tested with stand-ins only. This was the first try in
+OpticStudio, on two lenses whose white boxes were known already. The predictions were written before
+the run, and are left as they were.
+
+## The result (28 December 2026, OpticStudio 24.1.3)
+
+**Every prediction was met**, and both lenses ended with `FIT PASS`. Where a range was predicted:
+
+| | SL50-2P2 | Cousa, 910 to 930 nm | Cousa, 405 to 1300 nm | FTH100-1064, plan only |
+|---|---|---|---|---|
+| Field, beam | 16.5 deg, 12 mm | 9 deg, 27 mm | 9 deg, 27 mm | 29 deg, 20 mm |
+| Sampling took | 66 s | 110 s | 139 s | 13 s |
+| Rays traced | 72 % | 56 to 58 % | 56 to 58 % | |
+| Order, bands | 7, one | | 11, two that meet at 618 nm | |
+| Lens front, output plane, image (mm) | 37.8370, 88.7275, 115.1165 | | -1.0000, 64.1163, 84.1221 | |
+| EFL, largest difference from the prediction | 0.0002 mm | | 0.0001 mm | |
+| Test rays beside the rim on the wrong side, wide fields | 63 of 65,739 | | 32 of 131,478 | |
+| Fit took | 94 s | | 918 s | |
+
+Taking the sea water out from behind the Cousa therefore does not matter.
+
+**Against the white boxes known before**, with 60,000 rays at each of 24 wavelengths, also between the
+sampled ones, within the beam and field of the maker's file: the rays meet the image within
+0.0025 um (SL50-2P2) and 0.0008 um (Cousa), the paths agree within 0.0002 and 0.0006 waves, and no
+ray is stopped by one and passed by the other. In the whole domain that both have, it is 0.010 and
+0.0013 um, 0.0009 and 0.0015 waves, and at most 78 of 60,000 rays, all beside the rim.
+
+**Not predicted:**
+
+- The Cousa's fit took 15 minutes and said nothing. It now takes a fraction of that, and prints each
+  wavelength.
+- The rays beside the rim were written down but not judged. They are now, with a wide limit
+  (`RIM_LIMIT_PERCENT` in `fit_blackbox.py`).
+- 773 of the 25,000 rays for the Cousa ended with `error 2` (they miss the surface of the box).
+- Each step in OpticStudio ends with `FRU__delta_init(): Attempt to start when running!`, printed by
+  OpticStudio. It did no harm.
+
+FTH100-1064 has not been sampled whole. Its own largest field, 28.67 deg, is nearly all stopped by
+the lens, which was so for no lens sampled so far.
+
+What follows is what was asked for before the run. It takes about 20 minutes at the PC, most of it
+waiting.
 
 - **SL50-2P2**, a scan lens, from the maker's archive (`.zar`), forward direction.
 - **Cousa**, an objective, the odd one: a loose `.zmx` with its `.ZBB` beside it, a stop that sets

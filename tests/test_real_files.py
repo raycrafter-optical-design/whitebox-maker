@@ -1,7 +1,7 @@
 """Refit real lenses and compare with the fit files made before. Skipped unless the environment
 variable ``WHITEBOX_MAKER_REAL_FILES`` gives a folder that holds, for each lens:
 
-- ``samples_range/<lens>/``: its samples (``whitebox-maker sample --range``),
+- ``samples_range/<lens>/``: its samples (``whitebox-maker sample``),
 - ``probe_output/<lens, or the maker's file name without its suffix>/probe.json``,
 - ``surrogates_range/<lens>.json``: the fit file to compare with.
 
