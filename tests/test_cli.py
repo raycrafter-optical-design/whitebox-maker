@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -60,3 +61,30 @@ def test_the_housing_command_takes_its_own_options(tmp_path, capsys):
     with pytest.raises(SystemExit):
         cli.main(["housing", "--help"])
     assert "usage: whitebox-maker housing" in capsys.readouterr().out
+
+
+def test_sample_says_that_opticstudio_did_not_start(tmp_path, capsys, monkeypatch):
+    """A .NET error is no Python error of a known kind, and ended in a traceback."""
+
+    class LicenceError(Exception):
+        pass
+
+    def connect(_mode):
+        raise LicenceError("no licence")
+
+    zospy = SimpleNamespace(ZOS=lambda: SimpleNamespace(connect=connect))
+    monkeypatch.setitem(sys.modules, "zospy", zospy)
+    monkeypatch.setattr(sample_blackbox.sys, "platform", "win32")
+    (tmp_path / "lens.zar").write_bytes(b"")
+    assert cli.main(["sample", str(tmp_path / "lens.zar"), str(tmp_path / "out")]) == 1
+    said = capsys.readouterr().err
+    assert "did not start: no licence" in said and "Close it" in said
+
+
+def test_stopping_it_by_hand_is_not_an_error_report(tmp_path, capsys, monkeypatch):
+    def stopped(*_arguments):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.fit_blackbox, "run", stopped)
+    assert cli.main(["fit", str(tmp_path), str(tmp_path / "fit.json")]) == 1
+    assert "Stopped" in capsys.readouterr().err

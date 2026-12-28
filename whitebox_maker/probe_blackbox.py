@@ -343,8 +343,17 @@ def read_settings(probe: Probe) -> dict[str, Any]:
 def box_surface(surfaces: list[dict[str, Any]]) -> int:
     """The index of the black box surface."""
     found = [row["surface"] for row in surfaces if "black" in str(row["type"]).lower()]
-    if len(found) != 1:
-        raise RuntimeError(f"expected one black box surface, found {found}")
+    if not found:
+        raise RuntimeError(
+            "there is no black box in this file: it shows the lens itself, or another kind of "
+            "file was given. A file that shows the lens needs no white box: RayCrafter can open the "
+            ".zmx as it is."
+        )
+    if len(found) > 1:
+        raise RuntimeError(
+            f"this file holds {len(found)} black boxes (surfaces {found}). Only a file with one lens "
+            "in one black box can be sampled."
+        )
     return found[0]
 
 

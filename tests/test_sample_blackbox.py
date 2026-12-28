@@ -211,6 +211,17 @@ def test_a_lens_that_cannot_be_planned_says_why_and_leaves_earlier_samples(
     assert "failed" in json.loads((tmp_path / "plan.json").read_text())
 
 
+def test_a_run_that_fails_says_why_in_a_line_and_keeps_the_details(monkeypatch, tmp_path, capsys):
+    def fails(*_arguments):
+        raise RuntimeError("the licence was lost")
+
+    monkeypatch.setattr(sampling, "sample_system", fails)
+    assert not sample_stand_in(monkeypatch, tmp_path)
+    said = capsys.readouterr().out
+    assert "This run failed: the licence was lost" in said and "Traceback" not in said
+    assert "Traceback" in json.loads((tmp_path / "info.json").read_text())["failed"]
+
+
 def test_a_wide_range_is_sampled_in_runs_that_the_fit_merges(monkeypatch, tmp_path):
     write_run(tmp_path, "old")  # an earlier run in one piece must not be left beside the new ones
     assert sample_stand_in(monkeypatch, tmp_path, Asked(from_nm=400, to_nm=1300))

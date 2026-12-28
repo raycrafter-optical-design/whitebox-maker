@@ -584,9 +584,9 @@ def sample_lens(
             try:
                 sampled, record = with_file_open(partial(sample_system, probe, new, plan, band))
                 information |= record | sampled
-            except Exception:  # noqa: BLE001  (as above)
+            except Exception as error:  # noqa: BLE001  (as above)
                 information["failed"] = traceback.format_exc()
-                print(information["failed"])
+                print(f"  This run failed: {error}\n  (details in its info file, in {output})")
             (new / "info.json").write_text(json.dumps(information, indent=1), encoding="utf-8")
             keep_run(output, relative, new, "failed" not in information)
         everything_worked = everything_worked and "failed" not in information
@@ -632,8 +632,14 @@ def run(
             "this repository's folder."
         ) from error
 
-    zos = zospy.ZOS()
-    oss = zos.connect("standalone")
+    try:
+        zos = zospy.ZOS()
+        oss = zos.connect("standalone")
+    except Exception as error:  # noqa: BLE001  (OpticStudio raises .NET exceptions of many kinds)
+        raise RuntimeError(
+            f"OpticStudio did not start: {error}\nIs it installed on this PC, with a licence that "
+            "allows programs to use it (ZOS-API)? Close it if it is open, and try again."
+        ) from error
     print(maker_file.name)
     output.mkdir(parents=True, exist_ok=True)
     failed_steps = probe_lens(zos, oss, maker_file, output, black_box, lens_file_name)
