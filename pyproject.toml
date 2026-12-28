@@ -9,6 +9,8 @@ license-files = ["LICENSE"]
 dependencies = ["numpy"]
 
 [project.optional-dependencies]
+# Reading a maker's STEP file and drawing the housing's outline: the OpenCascade kernel (60 MB)
+step = ["cadquery-ocp-novtk>=8.0,<8.1; python_version < '3.15'", "matplotlib"]
 dev = ["pytest", "pre-commit", "ruff"]
 # Only for sampling, which needs OpticStudio and so Windows
 zemax = ["zospy==2.2.0; sys_platform == 'win32' and python_version < '3.14'"]

@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from whitebox_maker import fit_blackbox, sample_blackbox
+from whitebox_maker import fit_blackbox, housing, sample_blackbox
 
 
 def parser() -> argparse.ArgumentParser:
@@ -48,11 +48,16 @@ def parser() -> argparse.ArgumentParser:
         type=int,
         help="fit with this polynomial order (default: the lowest that will do)",
     )
+    # Listed here for --help; ``main`` hands its arguments to ``housing.main`` as they are
+    commands.add_parser("housing", help="the outline of the lens's housing, from a STEP file")
     return top
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run a command; return the exit status (0: done; 1: failed)."""
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["housing"]:
+        return housing.main(argv[1:])
     arguments = parser().parse_args(argv)
     try:
         if arguments.command == "sample":

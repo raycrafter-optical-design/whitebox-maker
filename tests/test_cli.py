@@ -50,3 +50,12 @@ def test_sample_says_that_it_needs_windows(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(sample_blackbox.sys, "platform", "linux")
     assert cli.main(["sample", str(tmp_path / "lens.zar"), str(tmp_path / "out")]) == 1
     assert "Windows" in capsys.readouterr().err
+
+
+def test_the_housing_command_takes_its_own_options(tmp_path, capsys):
+    assert cli.main(["housing", "--reversed", str(tmp_path / "missing.json")]) == 1
+    assert "There is no file" in capsys.readouterr().err
+
+    with pytest.raises(SystemExit):
+        cli.main(["housing", "--help"])
+    assert "usage: whitebox-maker housing" in capsys.readouterr().out

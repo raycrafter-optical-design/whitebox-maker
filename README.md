@@ -35,6 +35,17 @@ It prints how far the white box is from Zemax and ends with `FIT PASS` or `FIT F
 file holds is described in [FORMAT.md](whitebox_maker/FORMAT.md). `--help` after either command
 lists its options.
 
+## The housing
+
+For the picture of the lens's housing, from the maker's STEP file (on any computer):
+
+    pip install ".[step]"
+    whitebox-maker housing <maker's file>.step
+
+It writes the outline (`.housing.json`) and a picture of it to look at.
+
+## Checking the fits
+
 To check the fits against your own real files, set `WHITEBOX_MAKER_REAL_FILES` to their folder
 and run `pytest` (see `tests/test_real_files.py`).
 
