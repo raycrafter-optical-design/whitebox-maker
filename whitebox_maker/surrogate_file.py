@@ -234,12 +234,23 @@ def read(path: Path) -> Surrogate:
     ValueError
         If the file is not a surrogate file of a version this reads.
     """
-    content = json.loads(path.read_text(encoding="utf-8"))
+    return from_dict(json.loads(path.read_text(encoding="utf-8")), str(path))
+
+
+def from_dict(content: dict[str, Any], called: str = "this") -> Surrogate:
+    """The surrogate from the content of its file, as in the ``fit`` of a finished white box
+    (``white_box_file``). ``called`` is what a refusal calls it.
+
+    Raises
+    ------
+    ValueError
+        If it is not a surrogate of a version this reads.
+    """
     if content.get("format") != FORMAT_NAME or content.get("version") not in (
         FORMAT_VERSION,
         FORMAT_VERSION_BANDS,
     ):
-        raise ValueError(f"{path} is not a {FORMAT_NAME} file of version {FORMAT_VERSION}")
+        raise ValueError(f"{called} is not a {FORMAT_NAME} file of version {FORMAT_VERSION}")
     invariants = Invariants(content["domain"]["radius_mm"], content["domain"]["sine"])
     wavelengths = []
     for entry in content["wavelengths"]:
