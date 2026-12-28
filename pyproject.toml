@@ -1,0 +1,38 @@
+[project]
+name = "whitebox-maker"
+description = "Make a white box for RayCrafter from a maker's Zemax black box"
+readme = "README.md"
+requires-python = ">=3.12"
+version = "0.0.1"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+dev = ["pytest", "pre-commit", "ruff"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["whitebox_maker*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["error"]
+
+[tool.ruff]
+# The formatter aims for 100 characters; the linter only complains above 120.
+line-length = 100
+exclude = ["__init__.py", "build", ".eggs"]
+lint.select = ["E", "F", "I"]
+fix = true
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 120
+
+[tool.codespell]
+skip = '.git,*.json,uv.lock'
+check-hidden = true
+ignore-words-list = 'parm,enterance,nd,zar'

@@ -1,0 +1,23 @@
+__pycache__/
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+
+# Makers' files, and rays sampled from them, are never committed
+*.zar
+*.ZAR
+*.zmx
+*.ZMX
+*.zbb
+*.ZBB
+*.zda
+*.ZDA
+*.step
+*.STEP
+*.stp
+*.STP
+/work/
