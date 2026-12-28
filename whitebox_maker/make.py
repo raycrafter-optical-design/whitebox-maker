@@ -25,7 +25,7 @@ from whitebox_maker.housing import from_json, from_step
 from whitebox_maker.housing_outline import Housing
 from whitebox_maker.sampling_plan import Asked
 from whitebox_maker.white_box_file import WhiteBox
-from whitebox_maker.zemax_archive import is_archive, sha256_of
+from whitebox_maker.zemax_archive import black_box_beside, is_archive, sha256_of
 
 SAMPLES, FIT, HOUSING = "samples", "fit.json", "housing.json"
 HOUSING_PICTURE, FACTS, DONE = "housing.png", "facts.toml", "done.json"
@@ -40,7 +40,10 @@ class Folder:
         self.record = path / DONE
         self.done: dict[str, Any] = {}
         if self.record.is_file():
-            self.done = json.loads(self.record.read_text(encoding="utf-8"))
+            try:
+                self.done = json.loads(self.record.read_text(encoding="utf-8"))
+            except ValueError:  # cut short: nothing is known to be done, so all is done again
+                print(f"{self.record} is damaged, so every step is done again.")
 
     def step(self, name: str, made_from: dict[str, Any], result: Path, work: Callable[[], None]):
         """Do a step, unless its result is there and was made from the same."""
@@ -74,7 +77,8 @@ def run(options: argparse.Namespace, asked: Asked) -> int:
     maker_file: Path = options.maker_file
     if not maker_file.is_file():
         raise ValueError(f"there is no file {maker_file}. Give the path to the maker's Zemax file.")
-    is_archive(maker_file)  # stops if it is not a Zemax file
+    # These stop if it is not a Zemax file, or its black box is not there
+    black_box = None if is_archive(maker_file) else black_box_beside(maker_file, options.black_box)
     asked.check()
     step_file: Path | None = options.step_file
     if step_file and not step_file.is_file():
@@ -84,6 +88,10 @@ def run(options: argparse.Namespace, asked: Asked) -> int:
 
     housing = _housing(folder, step_file) if step_file else None
     sampled_from = {"maker_file_sha256": sha256_of(maker_file), "asked": asdict(asked)}
+    if black_box:
+        sampled_from["black_box_sha256"] = sha256_of(black_box)
+    if options.lens_file:
+        sampled_from["lens_file"] = options.lens_file
     samples = folder.path / SAMPLES
 
     def sample() -> None:

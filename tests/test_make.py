@@ -79,6 +79,35 @@ def test_another_field_is_sampled_and_fitted_again(steps, capsys):
     assert steps == ["sample SL-50 None", "fit", "sample SL-50 20.0", "fit"]
 
 
+def test_another_lens_file_of_the_archive_is_sampled_again(steps, capsys):
+    """It once took the samples of the first lens file for those of the second."""
+    assert run(capsys, *NAMED, "--lens-file", "a.zmx")[0] == 0
+    assert run(capsys, *NAMED, "--lens-file", "a.zmx")[0] == 0 and len(steps) == 2
+    assert run(capsys, *NAMED, "--lens-file", "b.zmx")[0] == 0 and len(steps) == 4
+
+
+def test_a_loose_lens_file_is_sampled_again_when_its_black_box_has_changed(steps, tmp_path, capsys):
+    (tmp_path / "made_up.zmx").write_bytes(b"lens")
+    command = ["make", "made_up.zmx", *NAMED]
+    assert cli.main(command) == 1
+    assert "no .ZBB file beside" in capsys.readouterr().err and steps == []
+
+    (tmp_path / "made_up.ZBB").write_bytes(b"box")
+    cli.main(command)
+    cli.main(command)
+    assert steps == ["sample SL-50 None", "fit"]
+    (tmp_path / "made_up.ZBB").write_bytes(b"a newer box")
+    cli.main(command)
+    assert len(steps) == 4
+
+
+def test_a_damaged_record_of_what_is_done_does_not_stop_it(steps, tmp_path, capsys):
+    assert run(capsys, *NAMED)[0] == 0
+    (tmp_path / "made_up" / "done.json").write_text('{"fit": ')
+    status, said = run(capsys, *NAMED)
+    assert status == 0 and "every step is done again" in said and len(steps) == 4
+
+
 def test_a_sampling_that_failed_is_tried_again(steps, capsys, monkeypatch, tmp_path):
     good = make.sample_blackbox.run
 
