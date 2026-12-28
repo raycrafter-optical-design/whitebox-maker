@@ -245,6 +245,15 @@ def test_the_check_against_zemaxs_reference_rays_runs_and_finds_the_lens_right()
     wide["reference_wide_w1_f1_vignette"] = np.where(blocked, 0, [0, 2, 0])
     before = reference_check(surrogate, info, wide, "reference_wide")
     assert before["rays_wrongly_passed_or_blocked"] == 1
+    assert before["worst_cut_beam_percent"] == pytest.approx(100 / 3)
+    assert before["rays_wrong_in_whole_beams"] == 0
+
+    # The fit stops a ray of a beam that Zemax passes whole
+    if blocked.any():
+        whole = dict(data, reference_w1_f1_error=np.zeros(3, int))
+        stopped = reference_check(surrogate, info, whole)
+        assert stopped["rays_wrong_in_whole_beams"] == int(blocked.sum())
+        assert "worst_cut_beam_percent" not in stopped
 
     # Zemax gives no ray at all of a field whose chief ray is stopped: nothing to judge by
     wide["reference_wide_w1_f1_error"] = np.full(3, 6)
@@ -378,6 +387,20 @@ def judged(**checks) -> list[str]:
 def test_a_good_fit_passes_with_a_few_rays_on_the_wrong_side_of_the_rim():
     a_few = {"rays_wrongly_passed_or_blocked": 3}
     assert judged(sampled=a_few, wide=a_few) == []
+
+
+def test_a_few_rays_at_the_edge_may_be_wrong_only_where_the_lens_cuts_the_files_own_beam():
+    """The FTH100-1064 cuts its own beam at 20 degrees: 6 rays, 0.01 mm from the edge, failed it."""
+    wrong = {"rays_wrongly_passed_or_blocked": 6}
+    cut = wrong | {"rays_wrong_in_whole_beams": 0, "worst_cut_beam_percent": 0.16}
+    assert judged(reference=cut) == []
+
+    (failed,) = judged(reference=cut | {"worst_cut_beam_percent": 5.0})
+    assert "cuts the beam" in failed
+    (failed,) = judged(reference=cut | {"rays_wrong_in_whole_beams": 1})
+    assert "passes the whole beam" in failed
+    (failed,) = judged(reference=wrong)  # not known where: none may be wrong
+    assert "passes the whole beam" in failed
 
 
 @pytest.mark.parametrize("where", ["sampled", "wide"])
