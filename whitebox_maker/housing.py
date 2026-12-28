@@ -453,7 +453,7 @@ def main(arguments: list[str] | None = None) -> int:
         0 if it worked, 1 if the file was refused.
     """
     parser = argparse.ArgumentParser(
-        prog="housing",
+        prog="whitebox-maker housing",
         description="Make the outline of a lens housing from its maker's STEP file, or check "
         "one you typed as JSON.",
     )
