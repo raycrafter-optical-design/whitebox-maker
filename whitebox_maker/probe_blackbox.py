@@ -1,4 +1,4 @@
-"""Find out what OpticStudio's API gives through a maker's black box (evaluation#26).
+"""Find out what OpticStudio's API gives through a maker's black box.
 
 ``whitebox-maker sample`` runs this before it samples. It restores the maker's files, loads the
 system and records:
@@ -52,78 +52,6 @@ def plain(value: Any) -> Any:
     return str(value)
 
 
-def describe_overloads(method: Any) -> Any:
-    """What a pythonnet method says about its overloads, as text (it never raises).
-
-    pythonnet 3 has ``method.Overloads`` and pythonnet 2 ``method.__overloads__``; ``__doc__``
-    lists the signatures in both. Whichever exists is recorded.
-    """
-    found: dict[str, Any] = {}
-    for attribute in ("Overloads", "__overloads__", "__doc__"):
-        try:
-            value = getattr(method, attribute)
-            found[attribute] = (
-                str(value)
-                if isinstance(value, str) or value is None
-                else [str(item) for item in value]
-            )
-        except Exception as error:  # noqa: BLE001  (missing, or not iterable)
-            found[attribute] = f"not available: {type(error).__name__}"
-    return found
-
-
-# The ways of calling ``IBatchRayTrace.CreateNormPol`` and the batch's ``AddRay``, in the order
-# tried. ``create`` and ``add`` take the Jones vector (x, y) and give the arguments after the ray
-# count and ray type (``create`` also takes the surface the rays are traced to).
-# Sources (checked 2026-12-06; the pages are for 2025 R2, the 24.1 manual was not reachable):
-#   the Zemax developer docs /docs/zos-api-interface-2025-r2/
-#     interface_z_o_s_a_p_i_1_1_tools_1_1_ray_trace_1_1_i_batch_ray_trace.xhtml
-#       CreateNormPol(int MaxRays, RaysType rayType, double Ex, double Ey, double phaX,
-#                     double phaY, int toSurface) -> IRayTraceNormPolData
-#     ..._i_ray_trace_norm_pol_data.xhtml
-#       AddRay(int waveNumber, double Hx, double Hy, double Px, double Py,
-#              double exr, double exi, double eyr, double eyi, double ezr, double ezi)
-#       ReadNextResult(out int rayNumber, out int ErrorCode, out double exr, out double exi,
-#              out double eyr, out double eyi, out double ezr, out double ezi, out double intensity)
-#     (ReadNextResultFull adds the position and direction cosines.)
-# The first run failed with ``CreateNormPol(int, RaysType, int)``, which has no Ex/Ey/phase.
-POLARISED_CALLS: dict[str, dict[str, Callable[..., tuple]]] = {
-    "documented: Ex, Ey, phases in Create; field components in AddRay": {
-        "create": lambda jones, surface: (*jones, 0.0, 0.0, surface),
-        "add": lambda jones: (jones[0], 0.0, jones[1], 0.0, 0.0, 0.0),
-    },
-    "Ex, Ey, phases in Create; AddRay with only the ray": {
-        "create": lambda jones, surface: (*jones, 0.0, 0.0, surface),
-        "add": lambda jones: (),
-    },
-    "Ex, Ey, phases in Create; AddRay with Ex, Ey and phases": {
-        "create": lambda jones, surface: (*jones, 0.0, 0.0, surface),
-        "add": lambda jones: (*jones, 0.0, 0.0),
-    },
-}
-
-
-def polarised_result(values: list[Any]) -> dict[str, Any]:
-    """A polarised ray's result from ``ReadNextResult``'s outputs after its success flag.
-
-    The documented outputs are (ray, error, exr, exi, eyr, eyi, ezr, ezi, intensity); a version
-    may add a vignetting code after the error, or (``ReadNextResultFull``) the position and
-    direction cosines. The layout is chosen by length; the intensity is always last. A vignetting
-    code that is not given reads as 0.
-    """
-    fields = ["exr", "exi", "eyr", "eyi", "ezr", "ezi"]
-    layouts = {
-        9: ["ray", "error", *fields, "intensity"],
-        10: ["ray", "error", "vignette", *fields, "intensity"],
-        15: ["ray", "error", "x", "y", "z", "l", "m", "n", *fields, "intensity"],
-    }
-    if len(values) not in layouts:
-        raise RuntimeError(f"ReadNextResult gave {len(values)} outputs after its flag: {values}")
-    result = {key: plain(v) for key, v in zip(layouts[len(values)], values)}
-    result.setdefault("vignette", 0)
-    return result
-
-
 class Probe:
     """One loaded archive: the connection, what was found and what failed."""
 
@@ -131,12 +59,6 @@ class Probe:
         self.zos, self.oss = zos, oss
         self.found: dict[str, Any] = {}
         self.failed: dict[str, str] = {}
-        # How the polarised trace was called (see ``trace_polarised``); kept in the JSON
-        self.polarised_choice: str | None = None
-        self.polarised_calls: dict[str, str] = {}
-        self.overloads: dict[str, Any] = {}
-        self.found["polarised trace calls"] = self.polarised_calls
-        self.found["method overloads"] = self.overloads
 
     def attempt(self, step: str, function: Callable[[], Any]) -> Any:
         """Run ``function`` and keep its result under ``step``; on failure keep the traceback."""
@@ -204,81 +126,6 @@ class Probe:
                     f"Zemax's batch ray trace gave no result for {missing} of {len(rays)} rays "
                     f"(to surface {to_surface}, wavelength {wavelength}); tool error: "
                     f"{getattr(tool, 'ErrorMessage', None)}; system status: {self.status()}"
-                )
-            return results
-        finally:
-            tool.Close()
-
-    def trace_polarised(
-        self,
-        rays: list[tuple],
-        to_surface: int,
-        wavelength: int,
-        jones: tuple[float, float],
-    ) -> list[dict[str, Any]]:
-        """Batch trace polarised real rays by field and pupil coordinates ``(hx, hy, px, py)``,
-        with the Jones vector ``jones`` (x, y, no phase) going in: coatings and Fresnel losses
-        apply to the intensity that comes out.
-
-        The ZOS-API's signature for this has differed between versions, so the ways of calling it
-        in ``POLARISED_CALLS`` are tried in order; the first that works is kept for later calls and
-        every one's outcome is in ``self.polarised_calls`` (and so in the JSON), with the
-        overloads the .NET method reports.
-
-        Raises
-        ------
-        RuntimeError
-            If every way of calling it failed (the message gives each one's error).
-        """
-        order = [self.polarised_choice] if self.polarised_choice else list(POLARISED_CALLS)
-        errors = {}
-        for name in order:
-            try:
-                results = self._polarised_with(name, rays, to_surface, wavelength, jones)
-            except Exception as error:  # noqa: BLE001  (a .NET exception, or Zemax's own)
-                errors[name] = f"{type(error).__name__}: {error}"
-                self.polarised_calls[name] = errors[name]
-                continue
-            self.polarised_choice = name
-            self.polarised_calls[name] = "worked"
-            return results
-        raise RuntimeError(f"every way of calling CreateNormPol failed: {errors}")
-
-    def _polarised_with(
-        self,
-        name: str,
-        rays: list[tuple],
-        to_surface: int,
-        wavelength: int,
-        jones: tuple[float, float],
-    ) -> list[dict[str, Any]]:
-        """One trace with one of the ways of calling ``CreateNormPol`` (``POLARISED_CALLS``)."""
-        tool = self.oss.Tools.OpenBatchRayTrace()
-        try:
-            tools = self.zos.ZOSAPI.Tools.RayTrace
-            create = POLARISED_CALLS[name]["create"]
-            self.overloads.setdefault("CreateNormPol", describe_overloads(tool.CreateNormPol))
-            batch = tool.CreateNormPol(len(rays), tools.RaysType.Real, *create(jones, to_surface))
-            self.overloads.setdefault("AddRay (polarised)", describe_overloads(batch.AddRay))
-            self.overloads.setdefault(
-                "ReadNextResult (polarised)", describe_overloads(batch.ReadNextResult)
-            )
-            for ray in rays:
-                batch.AddRay(wavelength, *ray, *POLARISED_CALLS[name]["add"](jones))
-            tool.RunAndWaitForCompletion()
-            batch.StartReadingResults()
-            results = []
-            missing = 0
-            for _ in rays:
-                values = list(batch.ReadNextResult())
-                missing += not values[0]
-                results.append(polarised_result(values[1:]))
-            if missing:
-                raise RuntimeError(
-                    f"Zemax's polarised batch ray trace gave no result for {missing} of "
-                    f"{len(rays)} rays (to surface {to_surface}, wavelength {wavelength}); "
-                    f"tool error: {getattr(tool, 'ErrorMessage', None)}; system status: "
-                    f"{self.status()}"
                 )
             return results
         finally:
