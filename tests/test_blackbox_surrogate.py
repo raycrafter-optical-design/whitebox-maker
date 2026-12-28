@@ -1,5 +1,7 @@
 """The black box surrogate, on a synthetic lens whose answer is known."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -247,7 +249,7 @@ def test_the_check_against_zemaxs_reference_rays_runs_and_finds_the_lens_right()
     assert none["fields_without_rays"] == 1
 
 
-def test_the_files_own_fields_are_the_angles_zemax_was_given(monkeypatch):
+def test_the_files_own_fields_are_the_angles_zemax_was_given():
     """TL200-2P2's image heights (mm) were once read as degrees, and FTH100-1064's reference
     fields as its file's single field on axis: both failed the check against Zemax's rays."""
     angles = {"field_type": "Angle", "fields": [{"x": 0.0, "y": 0.0}, {"x": 3.0, "y": 4.0}]}
@@ -259,36 +261,49 @@ def test_the_files_own_fields_are_the_angles_zemax_was_given(monkeypatch):
     with pytest.raises(ValueError, match="no angles recorded"):
         own_field_angles_deg({"settings_as_authored": heights, "field_angles_deg": None})
 
-    # Mirrors removed, sampled before the angles were recorded: from the table of known lenses
-    monkeypatch.setattr(fit_blackbox, "UNFOLDED_FIELD_ANGLES_DEG", {"scanner": [0, 14.14, 20]})
+    # Mirrors removed, sampled before the angles were recorded: from the domain, which was always
+    # 1.2 times the largest, and the reference rays
     info = {
-        "name": "scanner-1064",
         "settings_as_authored": {"field_type": "Angle", "fields": [{"x": 0.0, "y": 0.0}]},
         "unfolded_before_box": {"surfaces_removed": 11},
-        "field_angles_deg": None,
+        "domain": {"pupil_radius_mm": 9.0, "largest_field_deg": 24.0},
+        "reference": [{"hy": 0.0}, {"hy": 0.5}, {"hy": 1.0}, {"hy": 0.5}],
     }
-    assert own_field_angles_deg(info) == [0.0, 14.14, 20.0]
+    assert own_field_angles_deg(info) == pytest.approx([0.0, 10.0, 20.0])
 
 
-def test_the_lowest_order_that_meets_the_path_target_is_chosen(monkeypatch):
-    from types import SimpleNamespace
-
-    errors_by_order = {7: 4e-3, 9: 8e-4, 11: 5e-5}
+def fake_orders(monkeypatch, path_errors: dict[int, float], whole_domain_mm=lambda order: 0.0):
+    """Give each order its worst path error, and an image error in the whole domain."""
     tried = []
 
     def fake_fit(data, number, um, invariants, info, order):
         tried.append(order)
-        return SimpleNamespace(fit_error={"lens_file": {"path_max_waves": errors_by_order[order]}})
+        whole = {"image_max_mm": whole_domain_mm(order), "path_max_waves": path_errors[order]}
+        own = {"path_max_waves": path_errors[order]}
+        return SimpleNamespace(fit_error={"lens_file": own, "sampled": whole})
 
     monkeypatch.setattr(fit_blackbox, "fit_wavelength", fake_fit)
-    info = {"wavelengths": [{"number": 1, "um": 0.8}, {"number": 2, "um": 0.9}]}
+    return {"wavelengths": [{"number": 1, "um": 0.8}, {"number": 2, "um": 0.9}]}, tried
+
+
+def test_the_lowest_order_that_meets_the_path_target_is_chosen(monkeypatch):
+    info, tried = fake_orders(monkeypatch, {7: 4e-3, 9: 8e-4, 11: 5e-5})
 
     _, choice = choose_order(None, None, info, orders=(7, 9, 11), target_waves=1e-3)
 
-    assert choice["order"] == 9 and tried == [7, 7, 9, 9]  # no order above the first to pass
-    assert choice["path_max_waves_by_order"] == {"7": 4e-3, "9": 8e-4}
-    with pytest.raises(ValueError, match="no order up to 7"):
-        choose_order(None, None, info, orders=(7,), target_waves=1e-3)
+    assert tried == [7, 7, 9, 9]
+    assert choice["order"] == 9 and choice["path_max_waves_by_order"] == {"7": 4e-3, "9": 8e-4}
+    with pytest.raises(ValueError, match="no order up to 11"):
+        choose_order(None, None, info, orders=(7, 9, 11), target_waves=1e-6)
+
+
+def test_a_higher_order_is_tried_where_only_the_edge_of_the_domain_needs_it(monkeypatch):
+    errors = {7: 5e-4, 9: 5e-5, 11: 5e-6}
+    info, _ = fake_orders(monkeypatch, errors, lambda order: 1e-3 if order < 9 else 1e-6)
+    assert choose_order(None, None, info, (7, 9, 11))[1]["order"] == 9
+    # none is good enough there: the best is given, and ``acceptance`` says that it fails
+    info, _ = fake_orders(monkeypatch, errors, lambda order: 1e-3)
+    assert choose_order(None, None, info, (7, 9, 11))[1]["order"] == 11
 
 
 def test_the_nearest_points_are_found_a_few_targets_at_a_time(monkeypatch):

@@ -32,8 +32,9 @@ def test_fit_says_that_the_probe_is_missing(tmp_path, capsys):
         ("missing.zar", [], "there is no file"),
         ("lens.zmx", [], "no .ZBB file"),
         ("lens.step", [], "not a Zemax file"),
-        ("lens.zar", ["--band", "visible"], "add --range"),
-        ("lens.zar", ["--range"], "Leave out --range"),
+        ("lens.zar", ["--from-nm", "0.92"], "in nanometres"),
+        ("lens.zar", ["--from-nm", "1300", "--to-nm", "800"], "swap them"),
+        ("lens.zar", ["--beam-mm", "0"], "diameter in mm"),
     ],
 )
 def test_sample_says_what_is_wrong_before_opening_zemax(tmp_path, capsys, name, arguments, said):

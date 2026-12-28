@@ -1,6 +1,7 @@
 # whitebox-maker
 
-> **In progress.** Not ready for use yet, and so far tested on seven lenses only.
+> **In progress.** The fit is tested on seven real lenses. That the tool plans the sampling of any
+> lens by itself is new, and not yet tried in OpticStudio: see [the first run](docs/first_run.md).
 
 Some lens makers give out their lenses only as Zemax "black boxes": Zemax traces light through
 them, but nobody can see the prescription, and no other program can read them.
@@ -18,22 +19,55 @@ pass on what you make is between you and the lens's maker. This repository holds
 
 ## Making one
 
-On the Windows PC that has OpticStudio, in this repository's folder:
+You need the maker's file: a Zemax archive (`.zar`), or a lens file (`.zmx`) with its black box
+(`.ZBB`) in the same folder. If the maker offers files for both directions, take the one where the
+light comes from far away and is focused behind the lens. (For a scan lens it is often called
+"forward", for a tube lens "reverse".)
+
+**1. Install**, on the Windows PC that has OpticStudio, in this repository's folder:
 
     pip install ".[zemax]"
-    whitebox-maker sample <maker's file> <folder> --range
 
-The maker's file is a Zemax archive (`.zar`), or a lens file (`.zmx`) with its black box (`.ZBB`)
-beside it. `--range` samples many wavelengths; so far it knows only the lenses tried
-(`whitebox_maker/known_lenses.py`). Without it, only the file's own wavelengths are sampled.
+**2. See what would be done.** This takes about a minute and samples nothing yet:
 
-Then, on any computer (`pip install .`), fit the white box to the samples:
+    whitebox-maker sample <maker's file> <folder> --plan-only
+
+It prints what it found in the maker's file, what it will sample and why, and how long that takes.
+It works out everything from the file and from a few rays. Read the lines on wavelengths, field
+and beam: they are the limits within which the white box can be used later.
+
+**3. Sample.** The same command without `--plan-only`, and with any of these if the plan does not
+cover how you use the lens:
+
+| If | add |
+|---|---|
+| you use other wavelengths than the maker's file has | `--from-nm 750 --to-nm 1300` |
+| you want one wavelength to be exact, not interpolated | `--include-nm 1064` |
+| light enters at steeper angles (degrees from the axis) | `--field-deg 20` |
+| your beam at the front of the lens is wider, or wanders further from the middle (mm across) | `--beam-mm 14` |
+
+Many makers' files hold only a few wavelengths, though the lens is good for more, so the first row
+is the one most often needed. The tool never goes outside the file's wavelengths without being
+asked. If the black box does not work at some you asked for, it says so and samples the rest.
+
+For example:
+
+    whitebox-maker sample MyLens.zar MyLens --from-nm 750 --to-nm 1300
+
+It takes some minutes. Everything goes into the folder you named, which can be copied to another
+computer. Run it again with other options as often as you like: earlier samples are kept in
+`superseded`.
+
+**4. Fit the white box**, on any computer (`pip install .`):
 
     whitebox-maker fit <folder> <lens>.json
 
 It prints how far the white box is from Zemax and ends with `FIT PASS` or `FIT FAIL`. What the
 file holds is described in [FORMAT.md](whitebox_maker/FORMAT.md). `--help` after either command
-lists its options.
+lists all of its options.
+
+**What does not work yet:** immersion objectives (a lens must have air on both sides), and files
+where the light starts at the focus. The tool says so.
 
 ## The housing
 

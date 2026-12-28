@@ -27,8 +27,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from whitebox_maker import zemax_replaced_glass
-from whitebox_maker.known_lenses import REPLACED_GLASS, of_lens
 from whitebox_maker.zemax_archive import opened_lens_file
 
 OPERANDS = ["EFFL", "ISFN", "WFNO", "EPDI", "ENPP", "EXPD", "EXPP"]
@@ -469,7 +467,6 @@ def probe_lens(
     zos: Any,
     oss: Any,
     maker_file: Path,
-    name: str,
     output: Path,
     black_box: Path | None = None,
     lens_file_name: str | None = None,
@@ -477,8 +474,7 @@ def probe_lens(
     """Probe a maker's lens, write ``output / "probe.json"`` and return how many steps failed.
 
     ``probe.json`` names the maker's file as its ``archive``, as the samples' ``info.json`` does,
-    so that ``fit_blackbox`` can check the two are of the same file. ``name`` is what the lens is
-    looked up by in ``known_lenses``.
+    so that ``fit_blackbox`` can check the two are of the same file.
     """
     probe = Probe(zos, oss)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
@@ -490,15 +486,6 @@ def probe_lens(
                 probe.found["vendor files"] = record
                 if probe.attempt("load", lambda: load_lens_file(probe, source)) is None:
                     return
-                plan = of_lens(REPLACED_GLASS, name)
-                if plan:
-                    replaced = probe.attempt(
-                        "replaced glass",
-                        lambda: zemax_replaced_glass.replace_glass(zos, probe.oss, plan),
-                    )
-                    if replaced is None:  # not the system that is to be sampled
-                        return
-                    probe.found["replaced glass"] = replaced
                 probe_loaded(probe, scratch)
 
         try:
