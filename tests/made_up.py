@@ -15,7 +15,8 @@ RADIUS_MM, FIELD_DEG = 6.0, 15.0
 FRONT_MM, BODY_MM, FOCAL_MM = 20.0, 30.0, 50.0  # a thin lens on the back of the body
 OPENING_MM = 14.0  # light further from the axis than this at the back is stopped
 
-GOOD = {"image_max_mm": 1e-6, "path_max_waves": 1e-4}
+RAYS = {"rays": 1000, "rays_compared": 900, "rays_wrongly_passed_or_blocked": 0}
+GOOD = {"image_max_mm": 1e-6, "path_max_waves": 1e-4} | RAYS
 
 
 def surrogate(focal_mm: float = FOCAL_MM, wavelengths: int = 13) -> Surrogate:
@@ -40,12 +41,10 @@ def surrogate(focal_mm: float = FOCAL_MM, wavelengths: int = 13) -> Surrogate:
         "opticstudio": "24.1",
         "domain_sampled": {"pupil_radius_mm": RADIUS_MM, "largest_field_deg": FIELD_DEG},
         "interpolation_leave_one_out": {"image_max_mm": 2e-6, "path_max_waves": 5e-5},
-        "zemax_reference_rays": {"image_max_mm": 1e-6, "rays_wrongly_passed_or_blocked": 0},
+        "zemax_reference_rays": {"image_max_mm": 1e-6} | RAYS,
     }
     back = FRONT_MM + BODY_MM
-    return Surrogate(
-        "made_up", "test", source, domain, back, FRONT_MM, back + focal_mm, entries
-    )
+    return Surrogate("made_up", "test", source, domain, back, FRONT_MM, back + focal_mm, entries)
 
 
 def write_fit(path: Path, **options) -> Path:

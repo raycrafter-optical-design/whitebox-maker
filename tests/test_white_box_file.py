@@ -77,7 +77,9 @@ def test_rays_through_the_file_are_those_of_the_fit(tmp_path, fit):
     rays = np.random.default_rng(2).uniform(-1, 1, (500, 4)) * [4, 4, 0.18, 0.18]
     before, after = surrogate_file.from_dict(fit), read_white_box(tmp_path / "a").fit
     for um in (0.8, 0.9137):
-        for old, new in zip(before.trace(rays, um), surrogate_file.from_dict(after).trace(rays, um)):
+        for old, new in zip(
+            before.trace(rays, um), surrogate_file.from_dict(after).trace(rays, um)
+        ):
             np.testing.assert_array_equal(old, new)
 
 

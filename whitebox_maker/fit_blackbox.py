@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +74,13 @@ PROVENANCE = "vendor-bbl-derived"
 # against Zemax's own reference rays
 IMAGE_LIMIT_MM = 1e-4
 PATH_LIMIT_WAVES = 1e-2
+# The share (%) of test rays that the fit may wrongly pass or stop where the lens cuts the beam: at
+# steep angles and in wide beams. The fitted edge of the lens is a smooth curve through scattered
+# rays, so a few rays beside it always fall on the wrong side. In nine fits of seven lenses they were
+# at most 0.28 %, and in the two looked at closely (SL50-2P2 and Cousa) the edge was within 0.04 mm of
+# where it should be. The limit is well above that: it is there to fail a fit whose edge is somewhere
+# else altogether.
+RIM_LIMIT_PERCENT = 1.0
 
 
 def own_field_angles_deg(info: dict[str, Any]) -> list[float]:
@@ -323,6 +331,20 @@ def largest(values: np.ndarray) -> float:
     return float(values.max()) if values.size else 0.0
 
 
+def worst(values: Iterable[float]) -> float:
+    """The largest of ``values``; NaN if any of them is (Python's ``max`` may pass over it, and an
+    error that could not be worked out would count as none)."""
+    return float(np.max(np.fromiter(values, dtype=float)))
+
+
+def rim_percent(error: dict[str, Any]) -> float:
+    """The share (%) of the rays of an ``errors`` or ``reference_check`` that the fit wrongly
+    passes or stops."""
+    if not error.get("rays"):
+        return 0.0
+    return 100.0 * error["rays_wrongly_passed_or_blocked"] / error["rays"]
+
+
 def root_mean_square(values: np.ndarray) -> float:
     """The root mean square of ``values``, or 0 if there are none."""
     return float(np.sqrt(np.mean(values**2))) if values.size else 0.0
@@ -487,12 +509,12 @@ def leave_one_out(surrogate: Surrogate, info: dict[str, Any], data: Any) -> dict
     everything = {"image_max_mm": 0.0, "path_max_waves": 0.0}
     by_band = {}
     for label, members, powers in groups:
-        worst = {"image_max_mm": 0.0, "path_max_waves": 0.0}
+        largest_yet = {"image_max_mm": 0.0, "path_max_waves": 0.0}
         for held in members[1:-1]:
             found = held_out_error(surrogate, info, data, held, members, powers)
-            worst = {key: max(value, found[key]) for key, value in worst.items()}
-        by_band[label] = worst | {"wavelengths": len(members)}
-        everything = {key: max(value, worst[key]) for key, value in everything.items()}
+            largest_yet = {k: worst([value, found[k]]) for k, value in largest_yet.items()}
+        by_band[label] = largest_yet | {"wavelengths": len(members)}
+        everything = {k: worst([value, largest_yet[k]]) for k, value in everything.items()}
     return everything | {"by_band": by_band}
 
 
@@ -615,19 +637,26 @@ def acceptance(surrogate: Surrogate) -> list[dict[str, Any]]:
 
     The rows: every wavelength's error on the held-out rays of the whole sampled domain, the
     leave-one-out error of interpolating, and Zemax's own reference rays at the file's pupil and
-    fields (no ray wrongly passed or blocked, and the image within the limit).
+    fields (no ray wrongly passed or blocked, and the image within the limit). In the whole domain
+    and at the wide fields the lens cuts the beam: there a small share of the rays may be on the
+    wrong side of the fitted edge (``RIM_LIMIT_PERCENT``). A check that compared no ray fails.
     """
     sampled = [entry.fit_error["sampled"] for entry in surrogate.wavelengths]
     rows = [
         (
             "held-out rays, whole domain: image max (mm)",
-            max(e["image_max_mm"] for e in sampled),
+            worst(e["image_max_mm"] for e in sampled),
             IMAGE_LIMIT_MM,
         ),
         (
             "held-out rays, whole domain: path max (waves)",
-            max(e["path_max_waves"] for e in sampled),
+            worst(e["path_max_waves"] for e in sampled),
             PATH_LIMIT_WAVES,
+        ),
+        (
+            "held-out rays, whole domain: wrongly passed or blocked (%)",
+            worst(rim_percent(e) for e in sampled),
+            RIM_LIMIT_PERCENT,
         ),
     ]
     if "interpolation_leave_one_out" in surrogate.source:
@@ -668,8 +697,8 @@ def acceptance(surrogate: Surrogate) -> list[dict[str, Any]]:
                 PATH_LIMIT_WAVES,
             ),
         ]
-    if "zemax_reference_rays" in surrogate.source:
-        reference = surrogate.source["zemax_reference_rays"]
+    reference = surrogate.source.get("zemax_reference_rays") or {}
+    if reference.get("rays_compared"):
         rows += [
             ("Zemax reference rays: image max (mm)", reference["image_max_mm"], IMAGE_LIMIT_MM),
             (
@@ -678,16 +707,43 @@ def acceptance(surrogate: Surrogate) -> list[dict[str, Any]]:
                 0,
             ),
         ]
-    if "zemax_wide_reference_rays" in surrogate.source:
-        # The rays wrongly passed or blocked there are printed, not judged: the lens cuts those
-        # fields, and how close a fitted edge must follow the cut is not decided yet.
-        wide = surrogate.source["zemax_wide_reference_rays"]
-        if wide["rays_compared"]:  # with none, there is nothing to pass
-            rows.append(("Zemax wide fields: image max (mm)", wide["image_max_mm"], IMAGE_LIMIT_MM))
+    else:
+        rows.append(("Zemax reference rays: missing, so the fit was not checked with them", 1, 0))
+    wide = surrogate.source.get("zemax_wide_reference_rays") or {}
+    if wide.get("rays"):  # with none, there is nothing to judge
+        rows += [
+            ("Zemax wide fields: image max (mm)", wide["image_max_mm"], IMAGE_LIMIT_MM),
+            (
+                "Zemax wide fields: wrongly passed or blocked (%)",
+                rim_percent(wide),
+                RIM_LIMIT_PERCENT,
+            ),
+        ]
     return [
         {"name": name, "value": float(value), "limit": float(limit), "ok": bool(value <= limit)}
         for name, value, limit in rows
     ]
+
+
+def worst_rim_percent(surrogate: Surrogate) -> float:
+    """The largest ``rim_percent`` of any of the checks of a fit."""
+    checks = [entry.fit_error.get("sampled") or {} for entry in surrogate.wavelengths]
+    checks.append(surrogate.source.get("zemax_wide_reference_rays") or {})
+    return worst(rim_percent(each) for each in checks)
+
+
+def about_the_rim(surrogate: Surrogate) -> str:
+    """In plain words, how well the fit knows where the lens stops light."""
+    share = worst_rim_percent(surrogate)
+    if not share:
+        return "Where the lens stops light: every test ray was passed or stopped as in Zemax."
+    text = (
+        f"Where the lens stops light: up to {share:.2g} % of the test rays, close to its edge, were "
+        "passed though Zemax stops them, or the other way round."
+    )
+    if share > RIM_LIMIT_PERCENT:
+        return text + " That is too many."
+    return text + " It matters only for the brightness of a beam that the lens cuts."
 
 
 def reference_check(
@@ -710,7 +766,7 @@ def reference_check(
     result = {"rays": 0, "rays_compared": 0, "image_max_mm": 0.0}
     result["rays_wrongly_passed_or_blocked"] = 0
     without_rays = 0
-    for row in info[kind]:
+    for row in info.get(kind, []):
         prefix = f"{kind}_w{row['wavelength']}_f{row['field']}_"
         passed_box = ~blocked_by_box(data, prefix, info.get("output_surface"))
         if not passed_box.any():
@@ -726,7 +782,7 @@ def reference_check(
         miss = np.hypot(image[:, 0] - data[prefix + "x"], image[:, 1] - data[prefix + "y"])
         result["rays"] += len(pupil)
         result["rays_compared"] += int(both.sum())
-        result["image_max_mm"] = max(result["image_max_mm"], largest(miss[both]))
+        result["image_max_mm"] = worst([result["image_max_mm"], largest(miss[both])])
         result["rays_wrongly_passed_or_blocked"] += int((good != passed_box).sum())
     return result | ({"fields_without_rays": without_rays} if without_rays else {})
 
@@ -762,9 +818,9 @@ def choose_order(
             fit_wavelength(data, entry["number"], entry["um"], invariants, info, order)
             for entry in info["wavelengths"]
         ]
-        worst = max(entry.fit_error["lens_file"]["path_max_waves"] for entry in wavelengths)
-        tried[str(order)] = worst
-        if worst <= target_waves:
+        largest_path = worst(e.fit_error["lens_file"]["path_max_waves"] for e in wavelengths)
+        tried[str(order)] = largest_path
+        if largest_path <= target_waves:
             best = wavelengths, {"order": order, "target_waves": target_waves}
             if all(within_limits(entry.fit_error["sampled"]) for entry in wavelengths):
                 break
@@ -835,8 +891,7 @@ def fit(
             surrogate.source["interpolation_band_edges"] = bridge_check(surrogate, info, data)
         if info.get("wavelength_fall_back"):
             surrogate.source["wavelength_fall_back"] = info["wavelength_fall_back"]
-    if "reference" in info:
-        surrogate.source["zemax_reference_rays"] = reference_check(surrogate, info, data)
+    surrogate.source["zemax_reference_rays"] = reference_check(surrogate, info, data)
     if "reference_wide" in info:
         surrogate.source["zemax_wide_reference_rays"] = reference_check(
             surrogate, info, data, "reference_wide"
@@ -895,6 +950,14 @@ def run(
     for row in rows:
         print(
             f"  {'PASS' if row['ok'] else 'FAIL'}  {row['name']}: {row['value']:.3g} (limit {row['limit']:g})"
+        )
+    print(f"  {about_the_rim(surrogate)}")
+    left_out = surrogate.source["zemax_reference_rays"].get("fields_without_rays", 0)
+    if left_out:
+        print(
+            f"  NOTE: at {left_out} of {len(info['reference'])} of the maker's own fields and "
+            "wavelengths Zemax gave no ray, as the lens stops the middle of the beam there. The fit "
+            "was not checked at those."
         )
     verdict = "PASS" if all(row["ok"] for row in rows) else "FAIL"
     print(f"FIT {verdict}: {surrogate.name} written to {output}")

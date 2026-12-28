@@ -14,7 +14,12 @@ from typing import Any
 import numpy as np
 
 from whitebox_maker import surrogate_file
-from whitebox_maker.fit_blackbox import IMAGE_LIMIT_MM, PATH_LIMIT_WAVES
+from whitebox_maker.fit_blackbox import (
+    IMAGE_LIMIT_MM,
+    PATH_LIMIT_WAVES,
+    RIM_LIMIT_PERCENT,
+    worst_rim_percent,
+)
 from whitebox_maker.housing_outline import Housing, Section
 from whitebox_maker.housing_preview import marks
 from whitebox_maker.lens_rays import at_distance, middle_um, reach, sin_deg
@@ -294,6 +299,7 @@ def _numbers(figure: Any, box: WhiteBox, top: float, page_in: float) -> None:
                 color=verdict[1], va="top")  # fmt: skip
     figure.text(0.285, top - 1.22 / page_in, "Worst errors against Zemax:  " + _errors(box),
                 fontsize=10.5, color=INK, va="top")  # fmt: skip
+    figure.text(0.285, top - 1.42 / page_in, _rim(box), fontsize=9, color=FAINT, va="top")
     origin = [
         f"Rays traced by OpticStudio {box.opticstudio}" if box.opticstudio else "",
         f"through {box.source_file}" if box.source_file else "",
@@ -326,6 +332,15 @@ def _errors(box: WhiteBox) -> str:
         parts.append(f"{_error(path, PATH_LIMIT_WAVES)} waves of path")
     limits = f"  (limits {1000 * IMAGE_LIMIT_MM:g} and {PATH_LIMIT_WAVES:g})"
     return ",  ".join(parts) + limits if parts else "not recorded"
+
+
+def _rim(box: WhiteBox) -> str:
+    """How well the fit knows where the lens stops light."""
+    share = worst_rim_percent(surrogate_file.from_dict(box.fit))
+    return (
+        f"Where the lens stops light: {share:.2g} % of the test rays, close to its edge, on the "
+        f"wrong side  (limit {RIM_LIMIT_PERCENT:g})"
+    )
 
 
 def _error(value: float, limit: float) -> str:

@@ -40,7 +40,9 @@ def test_every_kind_of_lens_is_drawn_with_all_words_inside_the_page(
     monkeypatch.setattr(Figure, "savefig", checked)
     options = {key: case.pop(key) for key in ("wavelengths", "focal_mm") if key in case}
     fit = json.loads(write_fit(tmp_path / "f.json", **options).read_text())
-    box = WhiteBox(**({"maker": "Acme", "part_number": "SL-50", "kind": "scan lens"} | case), fit=fit)
+    box = WhiteBox(
+        **({"maker": "Acme", "part_number": "SL-50", "kind": "scan lens"} | case), fit=fit
+    )
     write_white_box(box, tmp_path / "a.raycrafter-whitebox")
 
     picture = tmp_path / "a.png"
