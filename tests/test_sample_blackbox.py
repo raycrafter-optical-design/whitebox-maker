@@ -262,7 +262,7 @@ def test_the_fit_command_makes_a_white_box_from_the_sampled_folder(monkeypatch, 
     status = cli.main(["fit", str(folder), str(tmp_path / "fit.json"), "--transfer-order", "7"])
 
     printed = capsys.readouterr().out
-    assert "FIT " in printed and status == (0 if "FIT PASS" in printed else 1)
+    assert "FIT PASS" in printed and status == 0
     content = json.loads((tmp_path / "fit.json").read_text())
     assert content["geometry"] == {
         "lens_front_z_mm": 5.0,

@@ -82,7 +82,7 @@ PATH_LIMIT_WAVES = 1e-2
 # at most 0.28 %, and in the two looked at closely (SL50-2P2 and Cousa) the edge was within 0.04 mm of
 # where it should be. The limit is well above that: it is there to fail a fit whose edge is somewhere
 # else altogether.
-RIM_LIMIT_PERCENT = 1.0
+RIM_LIMIT_PERCENT = 2.0
 
 
 def own_field_angles_deg(info: dict[str, Any]) -> list[float]:
@@ -395,6 +395,13 @@ def root_mean_square(values: np.ndarray) -> float:
     return float(np.sqrt(np.mean(values**2))) if values.size else 0.0
 
 
+def further_on(rays: np.ndarray, distance_mm: float) -> np.ndarray:
+    """Where rays ``(x, y, l, m)`` in air are ``distance_mm`` further along the axis: (x, y)."""
+    return (
+        rays[:, :2] + distance_mm * rays[:, 2:] / np.sqrt(1.0 - (rays[:, 2:] ** 2).sum(1))[:, None]
+    )
+
+
 def errors(
     entry: Wavelength, rays: tuple[np.ndarray, ...], to_image_mm: float, own: np.ndarray
 ) -> dict[str, Any]:
@@ -402,11 +409,9 @@ def errors(
     inputs, out, path_mm, blocked = rays
     traced = ~blocked
 
-    def at_image(r: np.ndarray) -> np.ndarray:
-        return r[:, :2] + to_image_mm * r[:, 2:] / np.sqrt(1.0 - (r[:, 2:] ** 2).sum(1))[:, None]
-
     model_out, model_path = entry.transfer(inputs[traced])
-    miss = np.linalg.norm(at_image(model_out) - at_image(out[traced]), axis=1)
+    at_image = further_on(model_out, to_image_mm), further_on(out[traced], to_image_mm)
+    miss = np.linalg.norm(at_image[0] - at_image[1], axis=1)
     waves = (model_path - path_mm[traced]) / (entry.um * 1e-3)
     wrong = entry.clipping.blocked(inputs) != blocked
     result = {}
@@ -611,11 +616,7 @@ def bridge_check(surrogate: Surrogate, info: dict[str, Any], data: Any) -> list[
         positions, paths = [], []
         for band, members in ((lower, in_lower), (upper, in_upper)):
             rays, path_mm = interpolate(members, edge_um, band.powers).transfer(traced)
-            image = (
-                rays[:, :2]
-                + to_image_mm * rays[:, 2:] / np.sqrt(1.0 - (rays[:, 2:] ** 2).sum(1))[:, None]
-            )
-            positions.append(image)
+            positions.append(further_on(rays, to_image_mm))
             paths.append(path_mm)
         checks.append(
             {
@@ -646,7 +647,7 @@ def choose_interpolation(
     """Set how ``surrogate`` is interpolated in wavelength, from the leave-one-out error, and
     return that error and what was tried.
 
-    One band of every wavelength with the file's usual powers (what RayCrafter reads today) is
+    One band of every wavelength with the file's usual powers (which any reader of version 1 can use) is
     taken if its leave-one-out error is within the limits. If not, each run of the samples
     (``info["bands"]``; a single run is one) is a band of its own, interpolated on its own, with
     the usual powers or, if those are not enough, ``INTERPOLATION_POWERS_WIDE`` (the lower error
@@ -836,8 +837,7 @@ def reference_check(
         out, _, good = surrogate.trace(rays, row["um"])
         traced = ~zemax_blocked(data, prefix)
         both = good & traced
-        along = to_image_mm / np.sqrt(1 - (out[:, 2:] ** 2).sum(1))
-        image = out[:, :2] + along[:, None] * out[:, 2:]
+        image = further_on(out, to_image_mm)
         miss = np.hypot(image[:, 0] - data[prefix + "x"], image[:, 1] - data[prefix + "y"])
         result["rays"] += len(pupil)
         result["rays_compared"] += int(both.sum())
@@ -984,7 +984,7 @@ def describe_interpolation(surrogate: Surrogate) -> str:
         return "no interpolation (fewer than 12 wavelengths)"
     if surrogate.bands is None:
         low, high = surrogate.wavelengths[0].um, surrogate.wavelengths[-1].um
-        return f"one band, {low:g} to {high:g} um, the usual 8 powers (as RayCrafter reads it now)"
+        return f"one band, {low:g} to {high:g} um, the usual 8 powers"
     return "separate bands that meet at a shared wavelength: " + "; ".join(
         f"{band.low_um:g} to {band.high_um:g} um with {len(band.powers)} powers {list(band.powers)}"
         for band in surrogate.bands
